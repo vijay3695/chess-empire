@@ -62,7 +62,7 @@ static func _get_armor_shader() -> Shader:
 	return _armor_shader
 
 
-static func _make_lut_tex(colors: Array[Color]) -> ImageTexture:
+static func _make_lut_tex(colors: Array) -> ImageTexture:
 	var img := Image.create(128, 1, false, Image.FORMAT_RGBA8)
 	for i in range(18):
 		var c: Color = colors[i] if i < colors.size() else Color.WHITE
@@ -73,10 +73,10 @@ static func _make_lut_tex(colors: Array[Color]) -> ImageTexture:
 
 static func _make_palette_std_mat(is_white: bool, is_royal: bool, mount_key: String) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
-	var alb: Array[Color] = []
-	var met_arr: Array[Color] = []
-	var rgh_arr: Array[Color] = []
-	var em_arr: Array[Color] = []
+	var alb: Array = []
+	var met_arr: Array = []
+	var rgh_arr: Array = []
+	var em_arr: Array = []
 
 	if is_white:
 		alb = [
@@ -123,11 +123,13 @@ static func _make_palette_std_mat(is_white: bool, is_royal: bool, mount_key: Str
 		]
 
 	# Exact (metallic, roughness) per slot matching tools/build_models.py MAT_PBR
-	var met_vals: Array[float] = [0.02, 0.68, 0.76, 0.00, 0.90, 0.04, 0.04, 0.03, 0.03, 0.05, 0.05, 0.04, 0.00, 0.30, 0.00, 0.00, 0.00, 0.08]
-	var rgh_vals: Array[float] = [0.84, 0.30, 0.24, 0.66, 0.20, 0.74, 0.76, 0.74, 0.30, 0.56, 0.58, 0.66, 0.76, 0.14, 0.18, 0.10, 0.48, 0.42]
+	var met_vals: Array = [0.02, 0.68, 0.76, 0.00, 0.90, 0.04, 0.04, 0.03, 0.03, 0.05, 0.05, 0.04, 0.00, 0.30, 0.00, 0.00, 0.00, 0.08]
+	var rgh_vals: Array = [0.84, 0.30, 0.24, 0.66, 0.20, 0.74, 0.76, 0.74, 0.30, 0.56, 0.58, 0.66, 0.76, 0.14, 0.18, 0.10, 0.48, 0.42]
 	for i in range(18):
-		met_arr.append(Color(met_vals[i], met_vals[i], met_vals[i], 1.0))
-		rgh_arr.append(Color(rgh_vals[i], rgh_vals[i], rgh_vals[i], 1.0))
+		var mv: float = float(met_vals[i])
+		var rv: float = float(rgh_vals[i])
+		met_arr.append(Color(mv, mv, mv, 1.0))
+		rgh_arr.append(Color(rv, rv, rv, 1.0))
 		em_arr.append(alb[i] if i == 13 else Color(0.0, 0.0, 0.0, 1.0))
 
 	mat.albedo_color = Color.WHITE
