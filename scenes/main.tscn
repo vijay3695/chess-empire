@@ -1,0 +1,24 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/main_controller.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/battlefield_builder.gd" id="2_bf"]
+[ext_resource type="Script" path="res://scripts/camera_rig.gd" id="3_cam"]
+[ext_resource type="Script" path="res://scripts/audio_manager.gd" id="4_aud"]
+[ext_resource type="Script" path="res://scripts/ui_manager.gd" id="5_ui"]
+
+[node name="Main" type="Node3D" groups=["pf_scene"]]
+script = ExtResource("1_main")
+
+[node name="Battlefield" type="Node3D" parent="." groups=["pf_entity"]]
+script = ExtResource("2_bf")
+
+[node name="PiecesRoot" type="Node3D" parent="."]
+
+[node name="CameraRig" type="Node3D" parent="."]
+script = ExtResource("3_cam")
+
+[node name="AudioManager" type="Node" parent="."]
+script = ExtResource("4_aud")
+
+[node name="UIManager" type="Node" parent="."]
+script = ExtResource("5_ui")
