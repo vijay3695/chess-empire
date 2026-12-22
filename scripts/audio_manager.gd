@@ -148,51 +148,45 @@ func play_sfx_scaled(key: String, vol_scale: float = 1.0, pitch_variance: float 
 func play_piece_move_sfx(piece_type: int) -> void:
 	match piece_type:
 		ChessEngine.KNIGHT:
-			play_sfx("horse", 0.06)
+			play_sfx_scaled("horse", 0.72, 0.05)
 		ChessEngine.BISHOP:
-			play_sfx("elephant", 0.04)
-			play_sfx_scaled("war_drum_hit", 0.42, 0.04)
+			play_sfx_scaled("elephant", 0.68, 0.04)
 		ChessEngine.ROOK:
-			play_sfx("chariot", 0.04)
-			play_sfx_scaled("war_drum_hit", 0.35, 0.05)
+			play_sfx_scaled("chariot", 0.72, 0.04)
 		_:
-			play_sfx("move_stone", 0.08)
+			play_sfx_scaled("move_stone", 0.74, 0.06)
 
 
 func play_capture_charge_sfx(piece_type: int, _piece_color: int) -> void:
-	play_sfx_scaled("war_drum_charge", 0.78, 0.04)
+	play_sfx_scaled("war_drum_charge", 0.44, 0.04)
 	match piece_type:
 		ChessEngine.KNIGHT:
-			play_sfx_scaled("horse", 0.85, 0.06)
+			play_sfx_scaled("horse", 0.46, 0.05)
 		ChessEngine.BISHOP:
-			play_sfx_scaled("elephant", 0.90, 0.04)
+			play_sfx_scaled("elephant", 0.44, 0.04)
 		ChessEngine.ROOK:
-			play_sfx_scaled("chariot", 0.85, 0.05)
+			play_sfx_scaled("chariot", 0.46, 0.04)
 
 
 func play_parry_clash_sfx() -> void:
-	play_sfx_scaled("sword_echo", 0.95, 0.06)
-	play_sfx_scaled("sword", 0.62, 0.09)
+	play_sfx_scaled("sword", 0.78, 0.06)
+	play_sfx_scaled("sword_echo", 0.46, 0.05)
 
 
 func play_piece_capture_sfx(piece_type: int) -> void:
-	play_sfx_scaled("war_drum_hit", 0.92, 0.04)
-	play_sfx_scaled("heavy_impact", 0.96, 0.05)
+	play_sfx_scaled("heavy_impact", 0.72, 0.04)
+	play_sfx_scaled("sword_echo", 0.60, 0.06)
+	play_sfx_scaled("war_drum_hit", 0.42, 0.04)
 	match piece_type:
 		ChessEngine.KNIGHT:
-			play_sfx_scaled("horse", 0.75, 0.05)
-			play_sfx_scaled("sword_echo", 0.72, 0.07)
+			play_sfx_scaled("horse", 0.34, 0.05)
 		ChessEngine.BISHOP:
-			play_sfx_scaled("elephant", 0.85, 0.05)
-			play_sfx_scaled("move_stone", 0.70, 0.05)
+			play_sfx_scaled("elephant", 0.36, 0.04)
 		ChessEngine.ROOK:
-			play_sfx_scaled("chariot", 0.80, 0.05)
-			play_sfx_scaled("sword_echo", 0.72, 0.06)
-		_:
-			play_sfx_scaled("sword_echo", 0.82, 0.08)
+			play_sfx_scaled("chariot", 0.34, 0.04)
 
 
 func play_checkmate_impact_sfx() -> void:
-	play_sfx_scaled("war_drum_hit", 1.05, 0.03)
-	play_sfx_scaled("heavy_impact", 1.05, 0.04)
-	play_sfx_scaled("sword_echo", 0.85, 0.04)
+	play_sfx_scaled("heavy_impact", 0.78, 0.03)
+	play_sfx_scaled("sword_echo", 0.64, 0.04)
+	play_sfx_scaled("war_drum_hit", 0.56, 0.03)

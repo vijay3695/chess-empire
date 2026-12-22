@@ -84,14 +84,15 @@ func _process(delta: float) -> void:
 		b.rotation.z = sin(_banner_time + float(i) * 0.9) * 0.08
 		b.rotation.y = cos(_banner_time * 0.7 + float(i) * 1.2) * 0.12
 
-	# Subtle torch flame flicker for dark, moody torchlit royal arena atmosphere
+	# Subtle brazier flame flicker (keeps daytime omni lights subtle/off)
 	for i in range(_torch_lights.size()):
 		var tl: OmniLight3D = _torch_lights[i]
-		var flk: float = sin(_banner_time * 4.3 + float(i) * 1.7) * 0.10 + cos(_banner_time * 7.1 + float(i)) * 0.06
-		tl.light_energy = maxf(0.15, _torch_base_energy + flk)
+		var flk: float = sin(_banner_time * 4.3 + float(i) * 1.7) * 0.04 + cos(_banner_time * 7.1 + float(i)) * 0.03
+		if tl.visible:
+			tl.light_energy = maxf(0.04, _torch_base_energy + flk)
 		if i < _torch_flames.size():
 			var fm: MeshInstance3D = _torch_flames[i]
-			fm.scale = Vector3(1.0 + flk * 0.22, 1.0 + flk * 0.45, 1.0 + flk * 0.22)
+			fm.scale = Vector3(1.0 + flk * 0.35, 1.0 + flk * 0.70, 1.0 + flk * 0.35)
 
 	_pulse_time += delta * 4.2
 	var pulse_scale: float = 1.0 + sin(_pulse_time) * 0.065
@@ -128,58 +129,58 @@ func _setup_lighting_and_env() -> void:
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.03, 0.035, 0.075)
-	sky_mat.sky_horizon_color = Color(0.16, 0.11, 0.10)
-	sky_mat.ground_bottom_color = Color(0.02, 0.02, 0.03)
-	sky_mat.ground_horizon_color = Color(0.08, 0.06, 0.06)
-	sky_mat.sun_angle_max = 18.0
+	sky_mat.sky_top_color = Color(0.24, 0.52, 0.88)
+	sky_mat.sky_horizon_color = Color(0.76, 0.85, 0.96)
+	sky_mat.ground_bottom_color = Color(0.38, 0.36, 0.33)
+	sky_mat.ground_horizon_color = Color(0.72, 0.76, 0.80)
+	sky_mat.sun_angle_max = 12.0
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.62, 0.64, 0.70)
-	env.ambient_light_energy = 0.36
+	env.ambient_light_color = Color(0.92, 0.93, 0.95)
+	env.ambient_light_energy = 0.58
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.98
-	env.tonemap_white = 1.15
+	env.tonemap_exposure = 1.0
+	env.tonemap_white = 1.35
 	env.fog_enabled = false
-	env.fog_light_color = Color(0.15, 0.14, 0.20)
-	env.fog_light_energy = 0.45
-	env.fog_density = 0.0040
+	env.fog_light_color = Color(0.78, 0.86, 0.96)
+	env.fog_light_energy = 0.85
+	env.fog_density = 0.0022
 	env.glow_enabled = false
-	env.glow_intensity = 0.26
-	env.glow_bloom = 0.06
-	env.glow_hdr_threshold = 1.22
+	env.glow_intensity = 0.18
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.35
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	_world_env.environment = env
 	add_child(_world_env)
 
-	# Neutral-warm directional key light carving crisp armor facets while keeping white squares white
+	# Bright clear daytime sun with single-pass orthogonal shadows (half the WebGL2 shadow cost)
 	_sun_light = DirectionalLight3D.new()
-	_sun_light.light_color = Color(1.0, 0.97, 0.93)
-	_sun_light.light_energy = 1.04
+	_sun_light.light_color = Color(1.0, 0.98, 0.94)
+	_sun_light.light_energy = 1.35
 	_sun_light.shadow_enabled = true
-	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	_sun_light.directional_shadow_max_distance = 32.0
-	_sun_light.shadow_bias = 0.02
-	_sun_light.shadow_normal_bias = 0.75
-	_sun_light.shadow_blur = 1.05
-	_sun_light.rotation_degrees = Vector3(-42.0, 30.0, 0.0)
+	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	_sun_light.directional_shadow_max_distance = 30.0
+	_sun_light.shadow_bias = 0.025
+	_sun_light.shadow_normal_bias = 0.85
+	_sun_light.shadow_blur = 0.9
+	_sun_light.rotation_degrees = Vector3(-48.0, 34.0, 0.0)
 	add_child(_sun_light)
 
-	# Cool steel-blue rim so dark Obsidian warriors & metallic edges separate cleanly
+	# Subtle neutral daylight back-rim (zero blue cast so black pieces stay truly black)
 	_rim_light = DirectionalLight3D.new()
-	_rim_light.light_color = Color(0.62, 0.78, 1.0)
-	_rim_light.light_energy = 0.56
+	_rim_light.light_color = Color(0.95, 0.95, 0.96)
+	_rim_light.light_energy = 0.34
 	_rim_light.shadow_enabled = false
-	_rim_light.rotation_degrees = Vector3(-22.0, -138.0, 0.0)
+	_rim_light.rotation_degrees = Vector3(-24.0, -142.0, 0.0)
 	add_child(_rim_light)
 
-	# Soft front-side fill light (no shadows) to lift shadowed faces of front-rank pieces
+	# Soft neutral front-side daylight bounce fill (no shadows)
 	_fill_light = DirectionalLight3D.new()
-	_fill_light.light_color = Color(0.98, 0.96, 0.94)
-	_fill_light.light_energy = 0.25
+	_fill_light.light_color = Color(0.97, 0.97, 0.97)
+	_fill_light.light_energy = 0.38
 	_fill_light.shadow_enabled = false
-	_fill_light.rotation_degrees = Vector3(-26.0, 15.0, 0.0)
+	_fill_light.rotation_degrees = Vector3(-28.0, 14.0, 0.0)
 	add_child(_fill_light)
 
 
@@ -206,23 +207,23 @@ func _build_granite_board() -> void:
 
 	var tex_temple: Texture2D = load("res://assets/textures/temple_stone.jpg")
 
-	# True crisp White and Black polished granite squares (neutral grayscale — zero beige/brown/blue cast)
+	# True crisp White and Black polished stone squares tuned for bright daytime ACES exposure
 	var mat_light := StandardMaterial3D.new()
-	mat_light.albedo_texture = _make_neutral_stone_texture(0.95, 0.07, 101)
-	mat_light.albedo_color = Color(0.96, 0.96, 0.97)
-	mat_light.roughness = 0.34
-	mat_light.metallic = 0.02
+	mat_light.albedo_texture = _make_neutral_stone_texture(0.95, 0.06, 101)
+	mat_light.albedo_color = Color(0.92, 0.92, 0.91)
+	mat_light.roughness = 0.42
+	mat_light.metallic = 0.0
 
 	var mat_dark := StandardMaterial3D.new()
-	mat_dark.albedo_texture = _make_neutral_stone_texture(0.88, 0.14, 202)
-	mat_dark.albedo_color = Color(0.055, 0.055, 0.06)
-	mat_dark.roughness = 0.36
-	mat_dark.metallic = 0.04
+	mat_dark.albedo_texture = _make_neutral_stone_texture(0.88, 0.12, 202)
+	mat_dark.albedo_color = Color(0.085, 0.085, 0.09)
+	mat_dark.roughness = 0.40
+	mat_dark.metallic = 0.02
 
 	var mat_border := StandardMaterial3D.new()
 	mat_border.albedo_texture = tex_temple
-	mat_border.albedo_color = Color(0.26, 0.21, 0.17)
-	mat_border.roughness = 0.74
+	mat_border.albedo_color = Color(0.62, 0.55, 0.46)
+	mat_border.roughness = 0.78
 	mat_border.uv1_scale = Vector3(4, 4, 4)
 
 	var mat_gold_trim := StandardMaterial3D.new()
@@ -311,33 +312,34 @@ func _build_temple_courtyard() -> void:
 
 	var mat_stone := StandardMaterial3D.new()
 	mat_stone.albedo_texture = tex_temple
-	mat_stone.albedo_color = Color(0.28, 0.24, 0.21)
-	mat_stone.roughness = 0.80
+	mat_stone.albedo_color = Color(0.76, 0.70, 0.60)
+	mat_stone.roughness = 0.84
 	mat_stone.uv1_scale = Vector3(12, 12, 12)
 
 	var mat_pillar := StandardMaterial3D.new()
 	mat_pillar.albedo_texture = tex_temple
-	mat_pillar.albedo_color = Color(0.36, 0.30, 0.25)
-	mat_pillar.roughness = 0.74
+	mat_pillar.albedo_color = Color(0.84, 0.78, 0.68)
+	mat_pillar.roughness = 0.76
 	mat_pillar.uv1_scale = Vector3(2, 4, 2)
 
 	var mat_gopuram := StandardMaterial3D.new()
 	mat_gopuram.albedo_texture = tex_temple
-	mat_gopuram.albedo_color = Color(0.24, 0.20, 0.18)
-	mat_gopuram.roughness = 0.84
+	mat_gopuram.albedo_color = Color(0.74, 0.66, 0.56)
+	mat_gopuram.roughness = 0.82
 	mat_gopuram.uv1_scale = Vector3(3, 5, 3)
 
 	var mat_gold := StandardMaterial3D.new()
-	mat_gold.albedo_color = Color(0.86, 0.68, 0.28)
+	mat_gold.albedo_color = Color(0.88, 0.70, 0.28)
 	mat_gold.metallic = 0.86
 	mat_gold.roughness = 0.24
 
-	# Wide courtyard stone floor
+	# Wide sunlit courtyard stone floor
 	var floor_mi := MeshInstance3D.new()
 	var floor_mesh := BoxMesh.new()
 	floor_mesh.size = Vector3(120, 0.5, 120)
 	floor_mi.mesh = floor_mesh
 	floor_mi.material_override = mat_stone
+	floor_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	floor_mi.position = Vector3(0, -1.65, 0)
 	env_root.add_child(floor_mi)
 
@@ -357,13 +359,13 @@ func _build_temple_courtyard() -> void:
 	_build_gopuram(env_root, Vector3(24, -1.4, -26), 0.85, mat_gopuram, mat_gold)
 	_build_gopuram(env_root, Vector3(0, -1.4, 32), 1.15, mat_gopuram, mat_gold)
 
-	# Royal Banners: Ivory Kingdom on South (+Z), Obsidian Kingdom on North (-Z)
+	# Royal Banners: White Kingdom on South (+Z), Black Kingdom on North (-Z)
 	var mat_white_banner := StandardMaterial3D.new()
-	mat_white_banner.albedo_color = Color(0.90, 0.85, 0.74)
+	mat_white_banner.albedo_color = Color(0.94, 0.92, 0.88)
 	mat_white_banner.roughness = 0.65
 
 	var mat_black_banner := StandardMaterial3D.new()
-	mat_black_banner.albedo_color = Color(0.11, 0.11, 0.14)
+	mat_black_banner.albedo_color = Color(0.08, 0.08, 0.09)
 	mat_black_banner.roughness = 0.65
 
 	_build_banner(env_root, Vector3(-11.2, -1.4, 11.0), mat_white_banner, mat_gold)
@@ -371,7 +373,7 @@ func _build_temple_courtyard() -> void:
 	_build_banner(env_root, Vector3(-11.2, -1.4, -11.0), mat_black_banner, mat_gold)
 	_build_banner(env_root, Vector3(11.2, -1.4, -11.0), mat_black_banner, mat_gold)
 
-	# 4 Flaming Royal Fire Braziers flanking the chessboard corners
+	# 4 Royal Bronze Braziers flanking the chessboard corners
 	for bpos: Vector3 in [
 		Vector3(-9.8, -0.9, 9.8),
 		Vector3(9.8, -0.9, 9.8),
@@ -408,47 +410,50 @@ func _build_fire_brazier(parent: Node3D, pos: Vector3, mat_stone: Material, mat_
 	bowl.position = Vector3(0, 2.25, 0)
 	b.add_child(bowl)
 
-	# Rich amber-crimson sculpted outer flame (no blown-out white cones)
+	# Subtle daylight ceremonial flame (no harsh night-scene orange glare)
 	var flame := MeshInstance3D.new()
 	var fm := CylinderMesh.new()
 	fm.top_radius = 0.02
-	fm.bottom_radius = 0.34
-	fm.height = 0.92
+	fm.bottom_radius = 0.30
+	fm.height = 0.72
 	flame.mesh = fm
 	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(0.95, 0.26, 0.03)
+	fmat.albedo_color = Color(0.95, 0.36, 0.06)
 	fmat.emission_enabled = true
-	fmat.emission = Color(1.0, 0.30, 0.04)
-	fmat.emission_energy_multiplier = 2.0
-	fmat.roughness = 0.25
+	fmat.emission = Color(1.0, 0.38, 0.08)
+	fmat.emission_energy_multiplier = 1.1
+	fmat.roughness = 0.35
 	flame.material_override = fmat
-	flame.position = Vector3(0, 2.82, 0)
+	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	flame.position = Vector3(0, 2.72, 0)
 	b.add_child(flame)
 	_torch_flames.append(flame)
 
 	var core := MeshInstance3D.new()
 	var cmesh := CylinderMesh.new()
 	cmesh.top_radius = 0.015
-	cmesh.bottom_radius = 0.18
-	cmesh.height = 0.56
+	cmesh.bottom_radius = 0.16
+	cmesh.height = 0.44
 	core.mesh = cmesh
 	var cmat := StandardMaterial3D.new()
-	cmat.albedo_color = Color(1.0, 0.68, 0.12)
+	cmat.albedo_color = Color(1.0, 0.72, 0.18)
 	cmat.emission_enabled = true
-	cmat.emission = Color(1.0, 0.62, 0.10)
-	cmat.emission_energy_multiplier = 2.4
+	cmat.emission = Color(1.0, 0.66, 0.14)
+	cmat.emission_energy_multiplier = 1.25
 	core.material_override = cmat
-	core.position = Vector3(0, 2.68, 0)
+	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	core.position = Vector3(0, 2.60, 0)
 	b.add_child(core)
 
-	# Warm localized brazier point light (tight attenuation so it enriches corners without washing out the board)
+	# Very soft localized warmth kept disabled in daytime Low/Medium so board stays neutral white & black
 	var tl := OmniLight3D.new()
-	tl.light_color = Color(1.0, 0.44, 0.12)
-	tl.light_energy = _torch_base_energy
-	tl.omni_range = 7.2
-	tl.omni_attenuation = 2.0
+	tl.light_color = Color(1.0, 0.65, 0.30)
+	tl.light_energy = 0.12
+	tl.omni_range = 4.5
+	tl.omni_attenuation = 2.4
 	tl.shadow_enabled = false
-	tl.position = Vector3(0, 3.15, 0)
+	tl.visible = false
+	tl.position = Vector3(0, 3.05, 0)
 	b.add_child(tl)
 	_torch_lights.append(tl)
 
@@ -1455,30 +1460,30 @@ func launch_checkmate_spear(start_pos: Vector3, target_pos: Vector3, is_white_at
 
 
 func set_graphics_quality(level: int) -> void:
-	# 0 = Low, 1 = Medium, 2 = High — capped at 2 shadow splits for WebGL2 performance
+	# 0 = Low, 1 = Medium, 2 = High — bright daytime lighting, single-pass shadows for WebGL2 speed
 	_graphics_quality = clampi(level, 0, 2)
 	if _sun_light != null:
 		_sun_light.shadow_enabled = (_graphics_quality >= 1)
-		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-		_sun_light.directional_shadow_max_distance = 32.0
-		_sun_light.light_energy = 0.98 if _graphics_quality == 0 else (1.04 if _graphics_quality == 1 else 1.08)
+		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		_sun_light.directional_shadow_max_distance = 30.0
+		_sun_light.light_energy = 1.25 if _graphics_quality == 0 else (1.35 if _graphics_quality == 1 else 1.42)
 	if _rim_light != null:
-		_rim_light.light_energy = 0.48 if _graphics_quality == 0 else (0.56 if _graphics_quality == 1 else 0.62)
+		_rim_light.light_energy = 0.28 if _graphics_quality == 0 else (0.34 if _graphics_quality == 1 else 0.38)
 	if _fill_light != null:
-		_fill_light.light_energy = 0.22 if _graphics_quality == 0 else 0.25
+		_fill_light.light_energy = 0.34 if _graphics_quality == 0 else 0.38
 	if _dust_particles != null:
-		_dust_particles.visible = (_graphics_quality >= 1)
-		_dust_particles.amount = 24 if _graphics_quality == 1 else 45
+		_dust_particles.visible = (_graphics_quality >= 2)
+		_dust_particles.amount = 24
 	if _world_env != null and _world_env.environment != null:
 		var env: Environment = _world_env.environment
-		env.ambient_light_energy = 0.30 if _graphics_quality == 0 else (0.36 if _graphics_quality == 1 else 0.40)
-		env.tonemap_exposure = 0.98
+		env.ambient_light_energy = 0.52 if _graphics_quality == 0 else (0.58 if _graphics_quality == 1 else 0.62)
+		env.tonemap_exposure = 1.0
 		env.fog_enabled = (_graphics_quality >= 2)
-		env.fog_density = 0.0040
+		env.fog_density = 0.0022
 		env.glow_enabled = (_graphics_quality >= 2)
-	_torch_base_energy = 0.45 if _graphics_quality == 1 else 0.62
+	_torch_base_energy = 0.14
 	for tl: OmniLight3D in _torch_lights:
-		tl.visible = (_graphics_quality >= 1)
+		tl.visible = false
 		tl.light_energy = _torch_base_energy
 
 
