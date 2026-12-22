@@ -10,8 +10,8 @@ enum Difficulty {
 
 const INF := 1000000
 const MATE_SCORE := 900000
-const SEARCH_SLICE_MS := 8
-const CHECK_NODE_MASK := 63
+const SEARCH_SLICE_MS := 5
+const CHECK_NODE_MASK := 31
 
 const PIECE_VALUES := {
 	ChessEngine.PAWN: 100,
@@ -268,7 +268,7 @@ func _negamax(
 
 	if depth <= 0:
 		if use_quiescence:
-			return _quiescence(sim, alpha, beta, 4, st, ply)
+			return _quiescence(sim, alpha, beta, 2 if st.search_deadline_ms - Time.get_ticks_msec() < 550 else 3, st, ply)
 		# Even at the horizon, detect checkmate so the engine never overlooks a mate in one.
 		if sim.is_in_check(sim.turn):
 			var replies: Array[Dictionary] = sim.generate_legal_moves(sim.turn)
@@ -318,11 +318,13 @@ func _quiescence(sim: ChessEngine, alpha: int, beta: int, qdepth: int, st: Searc
 		var legal_moves: Array[Dictionary] = sim.generate_legal_moves(sim.turn)
 		if legal_moves.is_empty():
 			return -MATE_SCORE + ply
-		if qdepth <= -2:
+		if qdepth <= -1:
 			return _evaluate(sim)
 		_order_moves(legal_moves, {})
 		var best: int = -INF
 		for mv: Dictionary in legal_moves:
+			if (st.nodes & CHECK_NODE_MASK) == 0 and _search_should_stop(st):
+				return 0
 			var snap: Dictionary = sim.make_move_fast(mv)
 			var child_score: int = -_quiescence(sim, -beta, -alpha, qdepth - 1, st, ply + 1)
 			var score: int = -child_score
@@ -357,6 +359,8 @@ func _quiescence(sim: ChessEngine, alpha: int, beta: int, qdepth: int, st: Searc
 	_order_moves(tactical, {})
 
 	for mv: Dictionary in tactical:
+		if (st.nodes & CHECK_NODE_MASK) == 0 and _search_should_stop(st):
+			return 0
 		var cap_val: int = 0
 		var cap_piece: int = int(mv["captured"])
 		if cap_piece != ChessEngine.EMPTY:

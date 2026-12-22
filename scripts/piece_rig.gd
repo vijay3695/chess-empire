@@ -1001,7 +1001,7 @@ func animate_attack_strike(target_pos: Vector3, victim: ChessPiece, on_clash: Ca
 	_attack_approach_pos = target_pos - _attack_dir_n * minf(engage_dist, maxf(_attack_dist_total - 0.15, 0.0))
 	_attack_lunge_pos = _attack_approach_pos.lerp(target_pos, 0.36)
 	_attack_knight_mid = _attack_start_pos.lerp(target_pos, 0.5) + Vector3(0, 1.05, 0)
-	_attack_strike_u = clampf(1.0 - 1.48 / maxf(_attack_dist_total, 2.2), 0.56, 0.72)
+	_attack_strike_u = clampf(1.0 - 1.18 / maxf(_attack_dist_total, 2.0), 0.62, 0.78)
 
 	_attack_victim = victim
 	_attack_on_clash = on_clash
@@ -1076,7 +1076,7 @@ func _step_knight_attack_animation(e_t: float, victim: ChessPiece) -> void:
 		if _right_arm != null:
 			# Drive the spear/lance tip down-forward through enemy chest height at mid-air strike_u
 			var thrust_u: float = clampf(u / maxf(_attack_strike_u, 0.01), 0.0, 1.0)
-			_right_arm.rotation.x = lerpf(0.86, 1.04, thrust_u * thrust_u)
+			_right_arm.rotation.x = lerpf(0.86, 1.18, thrust_u * thrust_u)
 			_right_arm.rotation.z = lerpf(-0.06, 0.04, thrust_u)
 		if _left_arm != null:
 			_left_arm.rotation.x = lerpf(_left_arm_base_rot.x, -0.35, sin(u * PI))
@@ -1133,7 +1133,7 @@ func _step_knight_attack_animation(e_t: float, victim: ChessPiece) -> void:
 		if _body_root != null:
 			_body_root.rotation.x = lerpf(0.26, 0.08, u)
 		if _right_arm != null:
-			_right_arm.rotation.x = lerpf(1.04, 0.56, u)
+			_right_arm.rotation.x = lerpf(1.18, 0.56, u)
 			_right_arm.rotation.z = lerpf(0.04, 0.0, u)
 		for i in range(_mount_legs.size()):
 			var front: bool = (i < 2)
