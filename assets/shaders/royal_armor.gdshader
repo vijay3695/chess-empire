@@ -17,6 +17,7 @@ uniform float roughness_contrast : hint_range(0.0, 0.6) = 0.24;
 uniform float patina_strength : hint_range(0.0, 0.7) = 0.26;
 uniform float rim_strength : hint_range(0.0, 0.6) = 0.18;
 uniform float rim_power : hint_range(1.5, 6.0) = 3.2;
+uniform float base_emission_strength : hint_range(0.0, 0.5) = 0.0;
 
 varying vec3 local_pos;
 varying vec3 local_nrm;
@@ -77,5 +78,5 @@ void fragment() {
 	METALLIC = clamp(metallic_base * mix(0.72, 1.04, raised), 0.0, 1.0);
 	ROUGHNESS = clamp(roughness_base + (tex_r - 0.5) * roughness_contrast + (1.0 - raised) * 0.14, 0.12, 0.88);
 	SPECULAR = 0.62;
-	EMISSION = rim_color.rgb * (fresnel * rim_strength * 0.24 * sheen_mask);
+	EMISSION = rim_color.rgb * (fresnel * rim_strength * 0.24 * sheen_mask) + final_alb * base_emission_strength;
 }
