@@ -75,9 +75,12 @@ var _attack_dist_total: float = 0.0
 var _attack_is_heavy: bool = false
 var _attack_on_clash: Callable = Callable()
 var _attack_on_impact: Callable = Callable()
+var _attack_on_land: Callable = Callable()
 var _attack_braced: bool = false
 var _attack_clash_fired: bool = false
 var _attack_impact_fired: bool = false
+var _attack_land_fired: bool = false
+var _attack_strike_u: float = 0.64
 
 
 func setup(p_type: int, p_color: int, sq: int) -> void:
@@ -219,9 +222,7 @@ func _exit_tree() -> void:
 	_attack_finished.emit()
 
 
-func _spawn_slash_arc(heavy: bool = false, tilt_deg: float = 28.0) -> void:
-	if not is_inside_tree():
-		return
+static func _ensure_slash_arc_resources() -> void:
 	if _slash_arc_mesh == null:
 		_slash_arc_mesh = TorusMesh.new()
 		_slash_arc_mesh.inner_radius = 0.72
@@ -235,14 +236,43 @@ func _spawn_slash_arc(heavy: bool = false, tilt_deg: float = 28.0) -> void:
 		_slash_arc_mat.albedo_color = Color(1.0, 0.97, 0.88, 0.92)
 		_slash_arc_mat.emission_enabled = true
 		_slash_arc_mat.emission = Color(1.0, 0.92, 0.72)
-		_slash_arc_mat.emission_energy_multiplier = 2.6
+		_slash_arc_mat.emission_energy_multiplier = 2.4
+
+
+static func prewarm_fx(host: Node) -> void:
+	_ensure_detail_meshes()
+	_ensure_slash_arc_resources()
+	if host == null or not host.is_inside_tree():
+		return
+	var dummy := MeshInstance3D.new()
+	dummy.name = "SlashArcPrewarm"
+	dummy.mesh = _slash_arc_mesh
+	dummy.material_override = _slash_arc_mat
+	dummy.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	dummy.position = Vector3(0.0, 1.0, 0.0)
+	dummy.scale = Vector3(0.004, 0.004, 0.004)
+	dummy.transparency = 0.98
+	host.add_child(dummy)
+	var tw: Tween = host.create_tween()
+	tw.set_ignore_time_scale(true)
+	tw.tween_interval(0.08)
+	tw.tween_callback(func() -> void:
+		if is_instance_valid(dummy):
+			dummy.queue_free()
+	)
+
+
+func _spawn_slash_arc(heavy: bool = false, tilt_deg: float = 28.0, custom_pos: Vector3 = Vector3.ZERO) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_slash_arc_resources()
 
 	var arc := MeshInstance3D.new()
 	arc.mesh = _slash_arc_mesh
 	arc.material_override = _slash_arc_mat
 	arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var base_y: float = 1.48 if (piece_type == ChessEngine.KNIGHT or piece_type == ChessEngine.BISHOP) else 1.24
-	arc.position = Vector3(0.0, base_y, 0.68)
+	arc.position = custom_pos if custom_pos != Vector3.ZERO else Vector3(0.0, base_y, 0.68)
 	arc.rotation_degrees = Vector3(90.0, 0.0, tilt_deg)
 	arc.scale = Vector3(0.65, 0.16, 0.65)
 	arc.transparency = 0.05
@@ -528,6 +558,7 @@ func cancel_action() -> void:
 	_attack_victim = null
 	_attack_on_clash = Callable()
 	_attack_on_impact = Callable()
+	_attack_on_land = Callable()
 	_kill_active_tweens()
 	_is_animating_action = false
 	_attack_finished.emit()
@@ -703,7 +734,7 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 			if _body_root != null:
 				_body_root.rotation.x = lerpf(0.16, 0.24, sin(t * PI))
 			if _right_arm != null:
-				_right_arm.rotation.x = _right_arm_base_rot.x - 0.35 * sin(t * PI)
+				_right_arm.rotation.x = _right_arm_base_rot.x + 0.48 * sin(t * PI)
 			# Dynamic 4-beat gallop extension -> landing tuck
 			for i in range(_mount_legs.size()):
 				var front: bool = (i < 2)
@@ -947,7 +978,7 @@ func animate_guard_break(impact_dir: Vector3 = Vector3.ZERO) -> void:
 
 
 # --- Full, Dramatic, Piece-Specific Battlefield Duel (clamped-delta state machine — never trimmed!) ---
-func animate_attack_strike(target_pos: Vector3, victim: ChessPiece, on_clash: Callable, on_impact: Callable) -> void:
+func animate_attack_strike(target_pos: Vector3, victim: ChessPiece, on_clash: Callable, on_impact: Callable, on_land: Callable = Callable()) -> void:
 	if not is_inside_tree():
 		return
 	_action_token += 1
@@ -969,19 +1000,168 @@ func animate_attack_strike(target_pos: Vector3, victim: ChessPiece, on_clash: Ca
 	_attack_target_pos = target_pos
 	_attack_approach_pos = target_pos - _attack_dir_n * minf(engage_dist, maxf(_attack_dist_total - 0.15, 0.0))
 	_attack_lunge_pos = _attack_approach_pos.lerp(target_pos, 0.36)
-	_attack_knight_mid = _attack_start_pos.lerp(_attack_approach_pos, 0.5) + Vector3(0, 0.85, 0)
+	_attack_knight_mid = _attack_start_pos.lerp(target_pos, 0.5) + Vector3(0, 1.05, 0)
+	_attack_strike_u = clampf(1.0 - 1.48 / maxf(_attack_dist_total, 2.2), 0.56, 0.72)
 
 	_attack_victim = victim
 	_attack_on_clash = on_clash
 	_attack_on_impact = on_impact
+	_attack_on_land = on_land
 	_attack_braced = false
 	_attack_clash_fired = false
 	_attack_impact_fired = false
+	_attack_land_fired = false
 	_attack_elapsed = 0.0
-	_attack_duration = 1.65
+	_attack_duration = 1.18 if piece_type == ChessEngine.KNIGHT else 1.38
 	_attack_active = true
 
 	await _attack_finished
+
+
+func _step_knight_attack_animation(e_t: float, victim: ChessPiece) -> void:
+	# Phase 1 (0.00 - 0.12s): Turn cleanly toward target and couch cavalry spear/lance forward
+	if e_t < 0.12:
+		var u: float = clampf(e_t / 0.12, 0.0, 1.0)
+		var se: float = sin(u * PI * 0.5)
+		rotation.y = lerpf(_attack_start_yaw, _attack_travel_yaw, u)
+		if _right_arm != null:
+			_right_arm.rotation.x = lerpf(_right_arm_base_rot.x, 0.76, se)
+			_right_arm.rotation.z = lerpf(_right_arm_base_rot.z, -0.06, se)
+		if _body_root != null:
+			_body_root.rotation.x = lerpf(0.0, 0.14, se)
+		return
+	rotation.y = _attack_travel_yaw
+
+	if not _attack_braced:
+		_attack_braced = true
+		if victim != null and is_instance_valid(victim) and not victim.is_defeated():
+			victim.animate_defensive_brace(_attack_start_pos)
+
+	# Phase 2 (0.12 - 0.24s): Explosive warhorse gather crouch with lance locked forward
+	if e_t < 0.24:
+		var u: float = clampf((e_t - 0.12) / 0.12, 0.0, 1.0)
+		var se: float = sin(u * PI * 0.5)
+		global_position = _attack_start_pos
+		if _mount_pivot != null:
+			_mount_pivot.position.y = lerpf(_mount_base_y, _mount_base_y - 0.08, se)
+			_mount_pivot.rotation.x = lerpf(0.0, -0.24, se)
+		if _mount_head != null:
+			_mount_head.rotation.x = lerpf(0.0, 0.18, se)
+		if _body_root != null:
+			_body_root.rotation.x = lerpf(0.14, 0.18, se)
+		if _right_arm != null:
+			_right_arm.rotation.x = lerpf(0.76, 0.86, se)
+		for i in range(_mount_legs.size()):
+			var front: bool = (i < 2)
+			_mount_legs[i].rotation.x = lerpf(0.0, -0.62 if front else 0.46, se)
+		return
+
+	# Phase 3 (0.24 - 0.74s): Soaring parabolic leap onto enemy square — spear kills opponent MID-AIR!
+	if e_t < 0.74:
+		var u: float = clampf((e_t - 0.24) / 0.50, 0.0, 1.0)
+		var u_smooth: float = u * u * (3.0 - 2.0 * u)
+		var u_h: float = lerpf(u, u_smooth, 0.35)
+		var arc_y: float = 4.0 * u * (1.0 - u) * 1.05
+		global_position = _attack_start_pos.lerp(_attack_target_pos, u_h) + Vector3(0.0, arc_y, 0.0)
+
+		# Horse body rises on takeoff, levels through apex, tilts forward for descending spear strike
+		if _mount_pivot != null:
+			_mount_pivot.position.y = _mount_base_y
+			_mount_pivot.rotation.x = lerpf(-0.24, 0.20, u_smooth)
+		if _mount_head != null:
+			_mount_head.rotation.x = lerpf(0.18, -0.14, u) + sin(u * PI * 2.0) * 0.06
+		if _body_root != null:
+			var lunge_k: float = sin(u * PI)
+			_body_root.rotation.x = lerpf(0.18, 0.32, lunge_k) if u < _attack_strike_u else lerpf(0.32, 0.26, (u - _attack_strike_u) / maxf(1.0 - _attack_strike_u, 0.01))
+		if _right_arm != null:
+			# Drive the spear/lance tip down-forward through enemy chest height at mid-air strike_u
+			var thrust_u: float = clampf(u / maxf(_attack_strike_u, 0.01), 0.0, 1.0)
+			_right_arm.rotation.x = lerpf(0.86, 1.04, thrust_u * thrust_u)
+			_right_arm.rotation.z = lerpf(-0.06, 0.04, thrust_u)
+		if _left_arm != null:
+			_left_arm.rotation.x = lerpf(_left_arm_base_rot.x, -0.35, sin(u * PI))
+		for i in range(_mount_legs.size()):
+			var front: bool = (i < 2)
+			var asym: float = 0.12 if (i == 0 or i == 3) else -0.12
+			if front:
+				_mount_legs[i].rotation.x = lerpf(-0.62, 0.44, u) + asym * sin(u * PI * 2.0)
+			else:
+				_mount_legs[i].rotation.x = lerpf(0.46, -0.30, u) - asym * sin(u * PI * 2.0)
+
+		# Mid-air guard shatter spark right before lance pierce
+		if not _attack_clash_fired and u >= _attack_strike_u - 0.08:
+			_attack_clash_fired = true
+			if _attack_on_clash.is_valid():
+				_attack_on_clash.call()
+			if victim != null and is_instance_valid(victim) and not victim.is_defeated():
+				victim.animate_guard_break(_attack_dir_n)
+
+		# Lethal mid-air spear impale while soaring overhead directly onto target square!
+		if not _attack_impact_fired and u >= _attack_strike_u:
+			_attack_impact_fired = true
+			_spawn_slash_arc(true, 8.0, Vector3(-0.22, 0.72, 1.38))
+			if _attack_on_impact.is_valid():
+				_attack_on_impact.call()
+			if victim != null and is_instance_valid(victim) and not victim.is_defeated():
+				victim.animate_defeat(_attack_dir_n, true)
+		return
+
+	# Ensure mid-air impact always fires before touchdown even on huge frame spikes
+	if not _attack_impact_fired:
+		_attack_impact_fired = true
+		_spawn_slash_arc(true, 8.0, Vector3(-0.22, 0.72, 1.38))
+		if _attack_on_impact.is_valid():
+			_attack_on_impact.call()
+		if victim != null and is_instance_valid(victim) and not victim.is_defeated():
+			victim.animate_defeat(_attack_dir_n, true)
+
+	# Touchdown squarely on the opponent's vacated tile with hoof dust & camera thud!
+	global_position = _attack_target_pos
+	if not _attack_land_fired:
+		_attack_land_fired = true
+		if _attack_on_land.is_valid():
+			_attack_on_land.call()
+
+	# Phase 4 (0.74 - 0.88s): Cushioned athletic landing absorption
+	if e_t < 0.88:
+		var u: float = clampf((e_t - 0.74) / 0.14, 0.0, 1.0)
+		if _mount_pivot != null:
+			_mount_pivot.position.y = _mount_base_y - sin(u * PI) * 0.10
+			_mount_pivot.rotation.x = lerpf(0.20, 0.06, u)
+		if _mount_head != null:
+			_mount_head.rotation.x = lerpf(-0.14, 0.08, u)
+		if _body_root != null:
+			_body_root.rotation.x = lerpf(0.26, 0.08, u)
+		if _right_arm != null:
+			_right_arm.rotation.x = lerpf(1.04, 0.56, u)
+			_right_arm.rotation.z = lerpf(0.04, 0.0, u)
+		for i in range(_mount_legs.size()):
+			var front: bool = (i < 2)
+			_mount_legs[i].rotation.x = lerpf(0.44 if front else -0.30, 0.10 if front else -0.06, u)
+		return
+
+	# Phase 5 (0.88 - 1.18s): Smooth upright recovery back to proud cavalry carry pose
+	if e_t < _attack_duration:
+		var rec_u: float = clampf((e_t - 0.88) / (_attack_duration - 0.88), 0.0, 1.0)
+		var se: float = sin(rec_u * PI * 0.5)
+		if _mount_pivot != null:
+			_mount_pivot.position.y = _mount_base_y
+			_mount_pivot.rotation.x = lerpf(0.06, 0.0, se)
+		if _mount_head != null:
+			_mount_head.rotation.x = lerpf(0.08, 0.0, se)
+		if _body_root != null:
+			_body_root.rotation.x = lerpf(0.08, 0.0, se)
+		if _right_arm != null:
+			_right_arm.rotation.x = lerpf(0.56, _right_arm_base_rot.x, se)
+			_right_arm.rotation.z = lerpf(0.0, _right_arm_base_rot.z, se)
+		if _left_arm != null:
+			_left_arm.rotation.x = _left_arm_base_rot.x
+		for i in range(_mount_legs.size()):
+			var front: bool = (i < 2)
+			_mount_legs[i].rotation.x = lerpf(0.10 if front else -0.06, 0.0, se)
+		return
+
+	_finish_attack_state()
 
 
 func _step_attack_animation(dt: float) -> void:
@@ -994,9 +1174,13 @@ func _step_attack_animation(dt: float) -> void:
 	var e_t: float = _attack_elapsed
 	var victim: ChessPiece = _attack_victim
 
-	# Phase 1 (0.00 - 0.14s): Turn cleanly to face opponent; defender raises weapon/shield
-	if e_t < 0.14:
-		var u: float = clampf(e_t / 0.14, 0.0, 1.0)
+	if piece_type == ChessEngine.KNIGHT:
+		_step_knight_attack_animation(e_t, victim)
+		return
+
+	# Phase 1 (0.00 - 0.12s): Turn cleanly to face opponent; defender raises weapon/shield
+	if e_t < 0.12:
+		var u: float = clampf(e_t / 0.12, 0.0, 1.0)
 		rotation.y = lerpf(_attack_start_yaw, _attack_travel_yaw, u)
 		return
 	rotation.y = _attack_travel_yaw
@@ -1006,25 +1190,11 @@ func _step_attack_animation(dt: float) -> void:
 		if victim != null and is_instance_valid(victim) and not victim.is_defeated():
 			victim.animate_defensive_brace(_attack_start_pos)
 
-	# Phase 2 (0.14 - 0.52s): Decisive piece-specific charge into clash range
-	if e_t < 0.52:
-		var u: float = clampf((e_t - 0.14) / 0.38, 0.0, 1.0)
+	# Phase 2 (0.12 - 0.48s): Decisive piece-specific charge into clash range
+	if e_t < 0.48:
+		var u: float = clampf((e_t - 0.12) / 0.36, 0.0, 1.0)
 		var ease_q: float = u * u
-		if piece_type == ChessEngine.KNIGHT:
-			# Powerful cavalry charge with slight leap arc & galloping legs (rider locked in saddle!)
-			global_position = _attack_start_pos.lerp(_attack_knight_mid, ease_q).lerp(_attack_knight_mid.lerp(_attack_approach_pos, ease_q), ease_q)
-			var gal: float = u * PI * 4.0
-			if _mount_pivot != null:
-				_mount_pivot.position.y = _mount_base_y
-				_mount_pivot.rotation.x = lerpf(-0.24, 0.10, ease_q)
-			if _mount_head != null:
-				_mount_head.rotation.x = sin(gal) * 0.12
-			if _body_root != null:
-				_body_root.rotation.x = lerpf(0.0, 0.22, ease_q)
-			for i in range(_mount_legs.size()):
-				var front: bool = (i < 2)
-				_mount_legs[i].rotation.x = sin(gal + (0.0 if front else PI)) * 0.52
-		elif piece_type == ChessEngine.ROOK:
+		if piece_type == ChessEngine.ROOK:
 			global_position = _attack_start_pos.lerp(_attack_approach_pos, u * u * u)
 			if _body_root != null:
 				_body_root.rotation.x = lerpf(0.0, 0.08, ease_q)
@@ -1056,51 +1226,38 @@ func _step_attack_animation(dt: float) -> void:
 				_body_root.rotation.x = lerpf(0.0, 0.16, ease_q)
 		return
 
-	# Plant feet cleanly at clash range before sword wind-up
-	if e_t < 0.90:
+	# Plant feet cleanly at clash range before overhead wind-up
+	if e_t < 0.84:
 		global_position = _attack_approach_pos
 	if _left_leg != null:
 		_left_leg.rotation.x = 0.0
 	if _right_leg != null:
 		_right_leg.rotation.x = 0.0
-	if piece_type != ChessEngine.KNIGHT:
-		for leg: Node3D in _mount_legs:
-			leg.rotation.x = 0.0
+	for leg: Node3D in _mount_legs:
+		leg.rotation.x = 0.0
 
-	# Phase 3 (0.52 - 0.72s): High dramatic wind-up (horse rears & kicks front legs!)
-	if e_t < 0.72:
-		var u: float = clampf((e_t - 0.52) / 0.20, 0.0, 1.0)
+	# Phase 3 (0.48 - 0.66s): High dramatic overhead backswing (-1.72 rad puts blade behind shoulder!)
+	if e_t < 0.66:
+		var u: float = clampf((e_t - 0.48) / 0.18, 0.0, 1.0)
 		var se: float = sin(u * PI * 0.5)
 		if _right_arm != null:
-			# Raise sword/spear high overhead (-2.48 rad) ready to cleave forward
-			_right_arm.rotation.x = lerpf(_right_arm_base_rot.x, -2.48, se)
-			_right_arm.rotation.z = lerpf(0.0, 0.32, se)
+			_right_arm.rotation.x = lerpf(_right_arm_base_rot.x, -1.72, se)
+			_right_arm.rotation.z = lerpf(0.0, 0.28, se)
 		if _left_arm != null:
-			_left_arm.rotation.x = lerpf(_left_arm_base_rot.x, -1.15, se)
-		if piece_type == ChessEngine.KNIGHT:
-			if _mount_pivot != null:
-				_mount_pivot.rotation.x = lerpf(0.10, -0.34, se)
-				_mount_pivot.position.y = _mount_base_y + 0.10 * se
-			if _mount_head != null:
-				_mount_head.rotation.x = lerpf(0.0, 0.24, se)
-			for i in range(_mount_legs.size()):
-				_mount_legs[i].rotation.x = lerpf(0.0, -0.78 if i < 2 else 0.24, se)
-			if _body_root != null:
-				_body_root.rotation.x = lerpf(0.22, -0.06, se)
-				_body_root.rotation.y = lerpf(0.0, -0.36, se)
-		elif piece_type == ChessEngine.BISHOP:
+			_left_arm.rotation.x = lerpf(_left_arm_base_rot.x, -1.05, se)
+		if piece_type == ChessEngine.BISHOP:
 			if _mount_pivot != null:
 				_mount_pivot.position.y = _mount_base_y
 				_mount_pivot.rotation.z = 0.0
 			if _mount_head != null:
-				_mount_head.rotation.x = lerpf(0.16, -0.38, se)
+				_mount_head.rotation.x = lerpf(0.16, -0.36, se)
 			if _trunk_pivot != null:
-				_trunk_pivot.rotation.x = lerpf(0.0, -0.88, se)
+				_trunk_pivot.rotation.x = lerpf(0.0, -0.86, se)
 			if _body_root != null:
 				_body_root.rotation.y = lerpf(0.0, -0.28, se)
 		elif _body_root != null:
-			_body_root.rotation.x = lerpf(0.16, -0.18, se)
-			_body_root.rotation.y = lerpf(0.0, -0.44, se)
+			_body_root.rotation.x = lerpf(0.16 if piece_type != ChessEngine.ROOK else 0.08, -0.16, se)
+			_body_root.rotation.y = lerpf(0.0, -0.40, se)
 		return
 
 	# Fire first steel-on-shield clash + diagonal slash arc!
@@ -1112,56 +1269,43 @@ func _step_attack_animation(dt: float) -> void:
 		if victim != null and is_instance_valid(victim) and not victim.is_defeated():
 			victim.animate_guard_break(_attack_dir_n)
 
-	# Phase 4 (0.72 - 0.90s): First slash sweeps across enemy shield, then rebounds high for lethal blow
-	if e_t < 0.90:
-		var u: float = clampf((e_t - 0.72) / 0.18, 0.0, 1.0)
-		if u < 0.45:
-			var k: float = u / 0.45
+	# Phase 4 (0.66 - 0.84s): First slash cleaves down-forward (+0.48 rad hits shield!), then rebounds high
+	if e_t < 0.84:
+		var u: float = clampf((e_t - 0.66) / 0.18, 0.0, 1.0)
+		if u < 0.48:
+			var k: float = u / 0.48
 			if _right_arm != null:
-				_right_arm.rotation.x = lerpf(-2.48, -0.95, k)
-				_right_arm.rotation.z = lerpf(0.32, -0.42, k)
+				_right_arm.rotation.x = lerpf(-1.72, 0.48, k)
+				_right_arm.rotation.z = lerpf(0.28, -0.36, k)
 			if _body_root != null:
-				_body_root.rotation.y = lerpf(-0.44, 0.46, k)
-			if piece_type == ChessEngine.KNIGHT and _mount_pivot != null:
-				_mount_pivot.rotation.x = lerpf(-0.34, 0.08, k)
-				_mount_pivot.position.y = lerpf(_mount_base_y + 0.10, _mount_base_y, k)
+				_body_root.rotation.y = lerpf(-0.40, 0.42, k)
 		else:
-			var k: float = (u - 0.45) / 0.55
+			var k: float = (u - 0.48) / 0.52
 			if _right_arm != null:
-				_right_arm.rotation.x = lerpf(-0.95, -2.55, k)
-				_right_arm.rotation.z = lerpf(-0.42, 0.15, k)
+				_right_arm.rotation.x = lerpf(0.48, -1.55, k)
+				_right_arm.rotation.z = lerpf(-0.36, 0.16, k)
 			if _body_root != null:
-				_body_root.rotation.y = lerpf(0.46, -0.30, k)
+				_body_root.rotation.y = lerpf(0.42, -0.28, k)
 		return
 
-	# Phase 5 (0.90 - 1.08s): Lethal killing blow lunge forward!
-	if e_t < 1.08:
-		var u: float = clampf((e_t - 0.90) / 0.18, 0.0, 1.0)
+	# Phase 5 (0.84 - 1.02s): Lethal killing blow lunge forward straight through enemy chest (+0.88 rad)!
+	if e_t < 1.02:
+		var u: float = clampf((e_t - 0.84) / 0.18, 0.0, 1.0)
 		var e_in: float = u * u * u
 		global_position = _attack_approach_pos.lerp(_attack_lunge_pos, e_in)
 		if _right_arm != null:
-			# Violent overhead cleave straight down through target forward (-0.98 rad)
-			_right_arm.rotation.x = lerpf(-2.55, -0.92, e_in)
-			_right_arm.rotation.z = lerpf(0.15, -0.22, e_in)
-		if piece_type == ChessEngine.KNIGHT:
-			if _mount_pivot != null:
-				_mount_pivot.rotation.x = lerpf(0.08, 0.18, e_in)
-				_mount_pivot.position.y = _mount_base_y
-			for i in range(_mount_legs.size()):
-				_mount_legs[i].rotation.x = lerpf(_mount_legs[i].rotation.x, 0.34 if i < 2 else -0.24, e_in)
-			if _body_root != null:
-				_body_root.rotation.x = lerpf(0.0, 0.24, e_in)
-				_body_root.rotation.y = lerpf(-0.30, 0.52, e_in)
-		elif piece_type == ChessEngine.BISHOP:
+			_right_arm.rotation.x = lerpf(-1.55, 0.88, e_in)
+			_right_arm.rotation.z = lerpf(0.16, -0.18, e_in)
+		if piece_type == ChessEngine.BISHOP:
 			if _mount_head != null:
-				_mount_head.rotation.x = lerpf(-0.38, 0.30, e_in)
+				_mount_head.rotation.x = lerpf(-0.36, 0.30, e_in)
 			if _trunk_pivot != null:
-				_trunk_pivot.rotation.x = lerpf(-0.88, 0.58, e_in)
+				_trunk_pivot.rotation.x = lerpf(-0.86, 0.56, e_in)
 			if _body_root != null:
-				_body_root.rotation.y = lerpf(-0.28, 0.48, e_in)
+				_body_root.rotation.y = lerpf(-0.28, 0.46, e_in)
 		elif _body_root != null:
-			_body_root.rotation.x = lerpf(-0.18, 0.24, e_in)
-			_body_root.rotation.y = lerpf(-0.30, 0.56, e_in)
+			_body_root.rotation.x = lerpf(-0.16, 0.24, e_in)
+			_body_root.rotation.y = lerpf(-0.28, 0.52, e_in)
 		return
 
 	# Fire killing impact FX + heavy steel slash arc + independent knockdown collapse
@@ -1173,33 +1317,42 @@ func _step_attack_animation(dt: float) -> void:
 		if victim != null and is_instance_valid(victim) and not victim.is_defeated():
 			victim.animate_defeat(_attack_dir_n, _attack_is_heavy)
 
-	# Phase 6 (1.08 - 1.32s): Triumphant follow-through hold while enemy collapses
-	if e_t < 1.32:
-		return
-
-	# Phase 7 (1.32 - 1.65s): Step decisively onto the conquered square & recover stance
+	# Phase 6 (1.02 - 1.38s): Continuous fluid follow-through & step onto conquered square (zero dead freeze!)
 	if e_t < _attack_duration:
-		var rec_u: float = clampf((e_t - 1.32) / (_attack_duration - 1.32), 0.0, 1.0)
+		var rec_u: float = clampf((e_t - 1.02) / (_attack_duration - 1.02), 0.0, 1.0)
+		var move_u: float = rec_u * rec_u * (3.0 - 2.0 * rec_u)
 		var se: float = sin(rec_u * PI * 0.5)
-		global_position = _attack_lunge_pos.lerp(_attack_target_pos, se)
+		global_position = _attack_lunge_pos.lerp(_attack_target_pos, move_u)
 		if _body_root != null:
-			_body_root.rotation = _body_root.rotation.lerp(Vector3.ZERO, se)
-			_body_root.position.y = lerpf(_body_root.position.y, _body_base_y, se)
+			_body_root.rotation = Vector3(
+				lerpf(0.24 if piece_type != ChessEngine.BISHOP else 0.0, 0.0, se),
+				lerpf(0.46 if piece_type == ChessEngine.BISHOP else 0.52, 0.0, se),
+				0.0
+			)
+			_body_root.position.y = _body_base_y
 		if _head_pivot != null:
-			_head_pivot.rotation = _head_pivot.rotation.lerp(Vector3.ZERO, se)
+			_head_pivot.rotation = Vector3.ZERO
 		if _right_arm != null:
-			_right_arm.rotation = _right_arm.rotation.lerp(_right_arm_base_rot, se)
+			_right_arm.rotation = Vector3(
+				lerpf(0.88, _right_arm_base_rot.x, se),
+				_right_arm_base_rot.y,
+				lerpf(-0.18, _right_arm_base_rot.z, se)
+			)
 		if _left_arm != null:
-			_left_arm.rotation = _left_arm.rotation.lerp(_left_arm_base_rot, se)
+			_left_arm.rotation = Vector3(
+				lerpf(-1.05, _left_arm_base_rot.x, se),
+				_left_arm_base_rot.y,
+				_left_arm_base_rot.z
+			)
 		if _mount_pivot != null:
-			_mount_pivot.position.y = lerpf(_mount_pivot.position.y, _mount_base_y, se)
-			_mount_pivot.rotation = _mount_pivot.rotation.lerp(Vector3.ZERO, se)
+			_mount_pivot.position.y = _mount_base_y
+			_mount_pivot.rotation = Vector3.ZERO
 		if _mount_head != null:
-			_mount_head.rotation = _mount_head.rotation.lerp(Vector3.ZERO, se)
+			_mount_head.rotation.x = lerpf(0.30 if piece_type == ChessEngine.BISHOP else 0.0, 0.0, se)
 		if _trunk_pivot != null:
-			_trunk_pivot.rotation = _trunk_pivot.rotation.lerp(Vector3.ZERO, se)
+			_trunk_pivot.rotation.x = lerpf(0.56 if piece_type == ChessEngine.BISHOP else 0.0, 0.0, se)
 		for leg: Node3D in _mount_legs:
-			leg.rotation = leg.rotation.lerp(Vector3.ZERO, se)
+			leg.rotation = Vector3.ZERO
 		return
 
 	_finish_attack_state()
@@ -1209,9 +1362,11 @@ func _finish_attack_state() -> void:
 	_attack_active = false
 	var victim: ChessPiece = _attack_victim
 	var on_impact: Callable = _attack_on_impact
+	var on_land: Callable = _attack_on_land
 	_attack_victim = null
 	_attack_on_clash = Callable()
 	_attack_on_impact = Callable()
+	_attack_on_land = Callable()
 
 	if _attack_tok != _action_token:
 		_attack_finished.emit()
@@ -1222,6 +1377,10 @@ func _finish_attack_state() -> void:
 			on_impact.call()
 		if victim != null and is_instance_valid(victim) and not victim.is_defeated():
 			victim.animate_defeat(_attack_dir_n, _attack_is_heavy)
+	if not _attack_land_fired and piece_type == ChessEngine.KNIGHT:
+		_attack_land_fired = true
+		if on_land.is_valid():
+			on_land.call()
 	if is_inside_tree():
 		global_position = _attack_target_pos
 		_reset_pose_immediate()

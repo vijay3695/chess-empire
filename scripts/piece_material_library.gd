@@ -80,51 +80,51 @@ static func _make_palette_std_mat(is_white: bool, is_royal: bool, mount_key: Str
 
 	if is_white:
 		alb = [
-			Color(0.96, 0.94, 0.89), # 0 Cloth (ivory white)
-			Color(0.90, 0.76, 0.40) if not is_royal else Color(0.94, 0.80, 0.42), # 1 Armor (gold)
-			Color(0.98, 0.84, 0.38), # 2 Trim (bright gold)
-			Color(0.78, 0.56, 0.40), # 3 Skin
-			Color(0.86, 0.88, 0.92), # 4 Metal (steel)
-			Color(0.76, 0.14, 0.12), # 5 Accent (royal crimson)
-			Color(0.92, 0.88, 0.78), # 6 Banner fallback
-			Color(0.56, 0.38, 0.22), # 7 Wood
-			Color(0.96, 0.92, 0.82), # 8 Ivory tusks
-			Color(0.93, 0.90, 0.85) if mount_key == "horse" else Color(0.74, 0.71, 0.66), # 9 Mount
-			Color(0.14, 0.11, 0.09), # 10 Hair
-			Color(0.48, 0.31, 0.19), # 11 Leather
-			Color(0.76, 0.74, 0.70), # 12 Stone
-			Color(0.90, 0.12, 0.14), # 13 Gem (ruby)
-			Color(0.96, 0.95, 0.92), # 14 Sclera
-			Color(0.14, 0.09, 0.06), # 15 Iris
-			Color(0.66, 0.20, 0.22), # 16 Lip
-			Color(0.20, 0.16, 0.13), # 17 Hoof
+			Color(0.76, 0.73, 0.67), # 0 Cloth (warm ivory, no blowout!)
+			Color(0.74, 0.59, 0.28) if not is_royal else Color(0.78, 0.63, 0.31), # 1 Armor (rich antique gold)
+			Color(0.84, 0.68, 0.30), # 2 Trim (burnished gold)
+			Color(0.66, 0.46, 0.32), # 3 Skin
+			Color(0.70, 0.72, 0.76), # 4 Metal (forged steel)
+			Color(0.58, 0.10, 0.10), # 5 Accent (deep royal crimson)
+			Color(0.74, 0.70, 0.62), # 6 Banner fallback
+			Color(0.44, 0.29, 0.17), # 7 Wood
+			Color(0.78, 0.74, 0.65), # 8 Ivory tusks
+			Color(0.72, 0.69, 0.64) if mount_key == "horse" else Color(0.52, 0.50, 0.46), # 9 Mount
+			Color(0.11, 0.09, 0.07), # 10 Hair
+			Color(0.38, 0.24, 0.14), # 11 Leather
+			Color(0.56, 0.54, 0.50), # 12 Stone
+			Color(0.74, 0.10, 0.12), # 13 Gem (ruby)
+			Color(0.82, 0.80, 0.76), # 14 Sclera
+			Color(0.12, 0.08, 0.06), # 15 Iris
+			Color(0.54, 0.17, 0.18), # 16 Lip
+			Color(0.16, 0.13, 0.10), # 17 Hoof
 		]
 	else:
-		# TRUE NEUTRAL BLACK (ZERO blue tint!) with antique gold trim & dark crimson accents
+		# TRUE NEUTRAL BLACK (ZERO blue tint!) with antique gold trim & dark oxblood accents
 		alb = [
-			Color(0.14, 0.14, 0.145), # 0 Cloth (charcoal black)
-			Color(0.23, 0.23, 0.24) if not is_royal else Color(0.28, 0.28, 0.29), # 1 Armor (blackened iron)
-			Color(0.86, 0.70, 0.36), # 2 Trim (antique gold/bronze)
-			Color(0.66, 0.46, 0.32), # 3 Skin
-			Color(0.70, 0.70, 0.72), # 4 Metal (steel blades)
-			Color(0.50, 0.11, 0.11), # 5 Accent (oxblood crimson)
-			Color(0.16, 0.15, 0.14), # 6 Banner fallback
-			Color(0.30, 0.23, 0.18), # 7 Wood (dark walnut)
-			Color(0.90, 0.86, 0.76), # 8 Ivory tusks
-			Color(0.16, 0.16, 0.165) if mount_key == "horse" else Color(0.34, 0.34, 0.35), # 9 Mount
-			Color(0.07, 0.07, 0.075), # 10 Hair
-			Color(0.28, 0.22, 0.18), # 11 Leather
-			Color(0.28, 0.28, 0.29), # 12 Stone
-			Color(0.80, 0.16, 0.14), # 13 Gem (dark ruby)
-			Color(0.96, 0.95, 0.92), # 14 Sclera
-			Color(0.08, 0.06, 0.05), # 15 Iris
-			Color(0.48, 0.18, 0.18), # 16 Lip
-			Color(0.09, 0.09, 0.09), # 17 Hoof
+			Color(0.105, 0.105, 0.11), # 0 Cloth (charcoal black)
+			Color(0.19, 0.19, 0.20) if not is_royal else Color(0.24, 0.24, 0.25), # 1 Armor (blackened iron)
+			Color(0.74, 0.58, 0.27), # 2 Trim (antique gold/bronze)
+			Color(0.58, 0.40, 0.28), # 3 Skin
+			Color(0.60, 0.60, 0.62), # 4 Metal (steel blades)
+			Color(0.42, 0.09, 0.09), # 5 Accent (oxblood crimson)
+			Color(0.14, 0.13, 0.12), # 6 Banner fallback
+			Color(0.26, 0.19, 0.14), # 7 Wood (dark walnut)
+			Color(0.74, 0.70, 0.62), # 8 Ivory tusks
+			Color(0.12, 0.12, 0.125) if mount_key == "horse" else Color(0.28, 0.28, 0.29), # 9 Mount
+			Color(0.06, 0.06, 0.065), # 10 Hair
+			Color(0.24, 0.19, 0.15), # 11 Leather
+			Color(0.24, 0.24, 0.25), # 12 Stone
+			Color(0.68, 0.13, 0.12), # 13 Gem (dark ruby)
+			Color(0.80, 0.79, 0.76), # 14 Sclera
+			Color(0.07, 0.05, 0.04), # 15 Iris
+			Color(0.42, 0.15, 0.15), # 16 Lip
+			Color(0.075, 0.075, 0.075), # 17 Hoof
 		]
 
-	# Exact (metallic, roughness) per slot matching tools/build_models.py MAT_PBR
-	var met_vals: Array = [0.02, 0.68, 0.76, 0.00, 0.90, 0.04, 0.04, 0.03, 0.03, 0.05, 0.05, 0.04, 0.00, 0.30, 0.00, 0.00, 0.00, 0.08]
-	var rgh_vals: Array = [0.84, 0.30, 0.24, 0.66, 0.20, 0.74, 0.76, 0.74, 0.30, 0.56, 0.58, 0.66, 0.76, 0.14, 0.18, 0.10, 0.48, 0.42]
+	# Balanced (metallic, roughness) for non-IBL AMBIENT_SOURCE_COLOR so gold/steel stay rich & readable
+	var met_vals: Array = [0.02, 0.46, 0.56, 0.00, 0.66, 0.04, 0.04, 0.03, 0.03, 0.04, 0.04, 0.04, 0.00, 0.28, 0.00, 0.00, 0.00, 0.06]
+	var rgh_vals: Array = [0.84, 0.36, 0.28, 0.68, 0.26, 0.76, 0.78, 0.76, 0.34, 0.60, 0.62, 0.68, 0.80, 0.18, 0.22, 0.14, 0.50, 0.46]
 	for i in range(18):
 		var mv: float = float(met_vals[i])
 		var rv: float = float(rgh_vals[i])
@@ -142,14 +142,14 @@ static func _make_palette_std_mat(is_white: bool, is_royal: bool, mount_key: Str
 	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	mat.emission_enabled = true
 	mat.emission = Color.BLACK # EMISSION_OP_ADD: only ruby gem texels (slot 13) emit
-	mat.emission_energy_multiplier = 0.30 if is_white else 0.25
+	mat.emission_energy_multiplier = 0.22 if is_white else 0.20
 	mat.emission_texture = _make_lut_tex(em_arr)
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.texture_repeat = false
 	mat.vertex_color_use_as_albedo = true
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.rim_enabled = true
-	mat.rim = 0.16 if is_white else 0.28
+	mat.rim = 0.06 if is_white else 0.20
 	mat.rim_tint = 0.0
 	return mat
 
@@ -249,9 +249,9 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 
 	var m_banner := StandardMaterial3D.new()
 	m_banner.albedo_texture = _get_tex("banner_white" if is_white else "banner_black")
-	m_banner.albedo_color = Color(1.0, 1.0, 1.0)
-	m_banner.roughness = 0.74
-	m_banner.metallic = 0.06
+	m_banner.albedo_color = Color(0.76, 0.74, 0.70) if is_white else Color(0.82, 0.82, 0.82)
+	m_banner.roughness = 0.78
+	m_banner.metallic = 0.04
 	m_banner.cull_mode = BaseMaterial3D.CULL_DISABLED
 	pal["Mat_Banner"] = m_banner
 
