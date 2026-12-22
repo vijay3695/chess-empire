@@ -1,0 +1,202 @@
+name: Verify Pieces & Models
+
+on:
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Godot 4.5.2
+        uses: chickensoft-games/setup-godot@v2.5.0
+        with:
+          version: 4.5.2
+          use-dotnet: false
+          include-templates: false
+          cache: false
+
+      - name: Import project
+        id: import
+        run: |
+          godot --headless --path . --import 2>&1 | tee /tmp/import.log
+          MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|Failed to load|ERROR:" /tmp/import.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          if [ -n "$MSG" ]; then
+            echo "::error title=Godot Import::$MSG"
+          fi
+          if grep -E "SCRIPT ERROR:|Parse Error:|Failed to load|ERROR:.*(glb|piece_rig|piece_material|main_controller)" /tmp/import.log; then
+            echo "Import reported critical errors"
+            exit 1
+          fi
+
+      - name: Check GDScript syntax
+        if: always()
+        run: |
+          FAIL=0
+          OUT=""
+          : > /tmp/checks.log
+          for s in scripts/piece_material_library.gd scripts/piece_rig.gd scripts/main_controller.gd; do
+            echo "Checking $s"
+            godot --headless --path . --check-only --script "res://$s" 2>&1 | tee /tmp/check.log
+            { echo "=== $s ==="; cat /tmp/check.log; } >> /tmp/checks.log
+            LINE=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:" /tmp/check.log | head -n 15 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            if [ -n "$LINE" ]; then
+              OUT="${OUT}[$s]%0A${LINE}"
+            fi
+            if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/check.log; then
+              FAIL=1
+            fi
+          done
+          if [ -n "$OUT" ]; then
+            echo "::error title=GDScript Check::$OUT"
+          fi
+          exit $FAIL
+
+      - name: Verify all 6 GLBs and 12 piece rigs
+        if: always()
+        run: |
+          cat > /tmp/verify_rigs.gd << 'EOF'
+          extends SceneTree
+          func _initialize() -> void:
+              var errors: int = 0
+              for pc in [ChessEngine.WHITE, ChessEngine.BLACK]:
+                  for pt in [ChessEngine.PAWN, ChessEngine.KNIGHT, ChessEngine.BISHOP, ChessEngine.ROOK, ChessEngine.QUEEN, ChessEngine.KING]:
+                      var piece := ChessPiece.new()
+                      piece.setup(pt, pc, 0)
+                      root.add_child(piece)
+                      if piece.get_child_count() == 0:
+                          print("FAIL empty rig color=", pc, " type=", pt)
+                          errors += 1
+                          continue
+                      var mesh_count: int = 0
+                      var mat_count: int = 0
+                      var stack: Array = [piece]
+                      while not stack.is_empty():
+                          var n: Node = stack.pop_back()
+                          for ch in n.get_children():
+                              stack.append(ch)
+                          if n is MeshInstance3D:
+                              var mi := n as MeshInstance3D
+                              if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+                                  mesh_count += 1
+                                  var ov := mi.get_surface_override_material(0)
+                                  if ov != null:
+                                      mat_count += 1
+                                      if ov is StandardMaterial3D and (ov as StandardMaterial3D).albedo_texture == null:
+                                          print("FAIL null albedo_texture on ", mi.name, " color=", pc, " type=", pt)
+                                          errors += 1
+                      print("RIG color=", pc, " type=", pt, " meshes=", mesh_count, " mats=", mat_count, " visible=", piece.visible)
+                      if mesh_count == 0 or mat_count == 0:
+                          errors += 1
+                      piece.queue_free()
+              quit(1 if errors > 0 else 0)
+          EOF
+          timeout 25 godot --headless --path . --script /tmp/verify_rigs.gd 2>&1 | tee /tmp/rigs.log || true
+          MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:|FAIL |RIG " /tmp/rigs.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          if [ -n "$MSG" ]; then
+            echo "::notice title=Verify Rigs::$MSG"
+          fi
+          if grep -E "SCRIPT ERROR:|Parse Error:|FAIL " /tmp/rigs.log; then
+            exit 1
+          fi
+
+      - name: Verify main.tscn spawns 32 visible pieces
+        if: always()
+        run: |
+          cat > /tmp/verify_main.gd << 'EOF'
+          extends SceneTree
+          var _main: Node = null
+          var _frames: int = 0
+          func _initialize() -> void:
+              var ps := load("res://scenes/main.tscn") as PackedScene
+              if ps == null:
+                  print("FAIL main.tscn null")
+                  quit(1)
+                  return
+              _main = ps.instantiate()
+              root.add_child(_main)
+          func _process(_delta: float) -> bool:
+              _frames += 1
+              if _frames < 3:
+                  return false
+              var pieces_root := _main.get_node_or_null("PiecesRoot")
+              if pieces_root == null:
+                  print("FAIL no PiecesRoot node")
+                  quit(1)
+                  return true
+              var count: int = 0
+              var meshes: int = 0
+              var visible_count: int = 0
+              var mat_ok: int = 0
+              for c in pieces_root.get_children():
+                  if c is ChessPiece:
+                      count += 1
+                      if (c as Node3D).visible:
+                          visible_count += 1
+                      var stack: Array = [c]
+                      while not stack.is_empty():
+                          var n: Node = stack.pop_back()
+                          for ch in n.get_children():
+                              stack.append(ch)
+                          if n is MeshInstance3D:
+                              var mi := n as MeshInstance3D
+                              if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+                                  meshes += 1
+                                  var ov := mi.get_surface_override_material(0)
+                                  if ov != null:
+                                      mat_ok += 1
+              print("MAIN pieces=", count, " visible=", visible_count, " total_meshes=", meshes, " mat_ok=", mat_ok)
+              if count != 32 or visible_count != 32 or meshes < 250 or mat_ok != meshes:
+                  print("FAIL expected 32 visible pieces with >=250 meshes and all override materials")
+                  quit(1)
+                  return true
+              quit(0)
+              return true
+          EOF
+          timeout 25 godot --headless --path . --script /tmp/verify_main.gd 2>&1 | tee /tmp/main.log || true
+          MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:|FAIL |MAIN " /tmp/main.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          if [ -n "$MSG" ]; then
+            echo "::notice title=Verify Main::$MSG"
+          fi
+          if grep -E "SCRIPT ERROR:|Parse Error:|FAIL " /tmp/main.log; then
+            exit 1
+          fi
+
+      - name: Post Godot diagnostics on failure
+        if: failure() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "### Godot 4.5.2 Verification Output"
+            echo "<details><summary>import.log</summary>"
+            echo '```'
+            grep -E "ERROR:|SCRIPT ERROR:|Parse Error:|Failed to load|WARNING:.*(glb|piece|palette)" /tmp/import.log | head -n 50 || true
+            echo '```'
+            echo "</details>"
+            echo "<details><summary>checks.log</summary>"
+            echo '```'
+            cat /tmp/checks.log 2>/dev/null | head -n 80 || true
+            echo '```'
+            echo "</details>"
+            echo "<details><summary>rigs.log</summary>"
+            echo '```'
+            cat /tmp/rigs.log 2>/dev/null | head -n 60 || true
+            echo '```'
+            echo "</details>"
+            echo "<details><summary>main.log</summary>"
+            echo '```'
+            cat /tmp/main.log 2>/dev/null | head -n 60 || true
+            echo '```'
+            echo "</details>"
+          } > /tmp/diag.md
+          gh pr comment "$PR_NUM" --body-file /tmp/diag.md || true
