@@ -100,31 +100,31 @@ static func _make_palette_std_mat(is_white: bool, is_royal: bool, mount_key: Str
 			Color(0.16, 0.13, 0.10), # 17 Hoof
 		]
 	else:
-		# TRUE NEUTRAL BLACK (ZERO blue tint!) with antique gold trim & dark oxblood accents
+		# TRUE NEUTRAL BLACK (ZERO blue tint!) with clear sculpted charcoal contrast & antique gold trim
 		alb = [
-			Color(0.105, 0.105, 0.11), # 0 Cloth (charcoal black)
-			Color(0.19, 0.19, 0.20) if not is_royal else Color(0.24, 0.24, 0.25), # 1 Armor (blackened iron)
-			Color(0.74, 0.58, 0.27), # 2 Trim (antique gold/bronze)
-			Color(0.58, 0.40, 0.28), # 3 Skin
-			Color(0.60, 0.60, 0.62), # 4 Metal (steel blades)
-			Color(0.42, 0.09, 0.09), # 5 Accent (oxblood crimson)
-			Color(0.14, 0.13, 0.12), # 6 Banner fallback
-			Color(0.26, 0.19, 0.14), # 7 Wood (dark walnut)
-			Color(0.74, 0.70, 0.62), # 8 Ivory tusks
-			Color(0.12, 0.12, 0.125) if mount_key == "horse" else Color(0.28, 0.28, 0.29), # 9 Mount
-			Color(0.06, 0.06, 0.065), # 10 Hair
-			Color(0.24, 0.19, 0.15), # 11 Leather
-			Color(0.24, 0.24, 0.25), # 12 Stone
-			Color(0.68, 0.13, 0.12), # 13 Gem (dark ruby)
-			Color(0.80, 0.79, 0.76), # 14 Sclera
-			Color(0.07, 0.05, 0.04), # 15 Iris
-			Color(0.42, 0.15, 0.15), # 16 Lip
-			Color(0.075, 0.075, 0.075), # 17 Hoof
+			Color(0.135, 0.135, 0.14), # 0 Cloth (rich charcoal black)
+			Color(0.25, 0.25, 0.26) if not is_royal else Color(0.30, 0.30, 0.31), # 1 Armor (blackened forged iron)
+			Color(0.82, 0.65, 0.32), # 2 Trim (burnished antique gold/bronze)
+			Color(0.60, 0.42, 0.30), # 3 Skin
+			Color(0.66, 0.66, 0.68), # 4 Metal (forged steel blades)
+			Color(0.48, 0.10, 0.10), # 5 Accent (oxblood crimson)
+			Color(0.16, 0.15, 0.14), # 6 Banner fallback
+			Color(0.30, 0.22, 0.16), # 7 Wood (dark walnut)
+			Color(0.78, 0.74, 0.65), # 8 Ivory tusks
+			Color(0.18, 0.18, 0.185) if mount_key == "horse" else Color(0.34, 0.34, 0.35), # 9 Mount (readable ebony warhorse / slate elephant)
+			Color(0.08, 0.08, 0.085), # 10 Hair
+			Color(0.28, 0.22, 0.17), # 11 Leather
+			Color(0.28, 0.28, 0.29), # 12 Stone
+			Color(0.74, 0.14, 0.13), # 13 Gem (dark ruby)
+			Color(0.82, 0.80, 0.76), # 14 Sclera
+			Color(0.08, 0.06, 0.05), # 15 Iris
+			Color(0.44, 0.16, 0.16), # 16 Lip
+			Color(0.12, 0.12, 0.125), # 17 Hoof
 		]
 
 	# Balanced (metallic, roughness) for non-IBL AMBIENT_SOURCE_COLOR so gold/steel stay rich & readable
 	var met_vals: Array = [0.02, 0.46, 0.56, 0.00, 0.66, 0.04, 0.04, 0.03, 0.03, 0.04, 0.04, 0.04, 0.00, 0.28, 0.00, 0.00, 0.00, 0.06]
-	var rgh_vals: Array = [0.84, 0.36, 0.28, 0.68, 0.26, 0.76, 0.78, 0.76, 0.34, 0.60, 0.62, 0.68, 0.80, 0.18, 0.22, 0.14, 0.50, 0.46]
+	var rgh_vals: Array = [0.84, 0.36, 0.28, 0.68, 0.26, 0.76, 0.78, 0.76, 0.34, 0.56, 0.60, 0.66, 0.80, 0.18, 0.22, 0.14, 0.50, 0.44]
 	for i in range(18):
 		var mv: float = float(met_vals[i])
 		var rv: float = float(rgh_vals[i])
@@ -147,9 +147,9 @@ static func _make_palette_std_mat(is_white: bool, is_royal: bool, mount_key: Str
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	mat.texture_repeat = false
 	mat.vertex_color_use_as_albedo = true
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_BACK
 	mat.rim_enabled = true
-	mat.rim = 0.06 if is_white else 0.20
+	mat.rim = 0.06 if is_white else 0.28
 	mat.rim_tint = 0.0
 	return mat
 

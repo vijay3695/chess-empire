@@ -8,7 +8,7 @@ var _sun_light: DirectionalLight3D
 var _rim_light: DirectionalLight3D
 var _fill_light: DirectionalLight3D
 var _world_env: WorldEnvironment
-var _dust_particles: GPUParticles3D
+var _dust_particles: CPUParticles3D
 var _banners: Array[MeshInstance3D] = []
 var _torch_lights: Array[OmniLight3D] = []
 var _torch_flames: Array[MeshInstance3D] = []
@@ -28,7 +28,7 @@ var _move_marker_pool: Array[Node3D] = []
 var _capture_marker_pool: Array[Node3D] = []
 var _pulse_time: float = 0.0
 
-# Cached FX meshes, materials & fixed GPUParticles3D pools (zero allocations during captures)
+# Cached FX meshes, materials & fixed CPUParticles3D pools (zero WebGL2 transform-feedback stalls)
 var _fx_ring_mesh_outer: TorusMesh
 var _fx_ring_mesh_inner: TorusMesh
 var _fx_flash_mesh: SphereMesh
@@ -36,16 +36,16 @@ var _fx_blood_decal_mats: Array[StandardMaterial3D] = []
 var _fx_blood_decal_mesh: PlaneMesh
 var _fx_ring_mats: Dictionary = {}
 var _fx_flash_mat: StandardMaterial3D
-var _fx_burst_gold_pool: Array[GPUParticles3D] = []
-var _fx_burst_fire_pool: Array[GPUParticles3D] = []
-var _fx_dust_pool: Array[GPUParticles3D] = []
-var _fx_dust_heavy_pool: Array[GPUParticles3D] = []
-var _fx_spark_pool: Array[GPUParticles3D] = []
-var _fx_ember_pool: Array[GPUParticles3D] = []
-var _fx_blood_spray_pool: Array[GPUParticles3D] = []
-var _fx_blood_spray_heavy_pool: Array[GPUParticles3D] = []
-var _fx_blood_mist_pool: Array[GPUParticles3D] = []
-var _fx_blood_mist_heavy_pool: Array[GPUParticles3D] = []
+var _fx_burst_gold_pool: Array[CPUParticles3D] = []
+var _fx_burst_fire_pool: Array[CPUParticles3D] = []
+var _fx_dust_pool: Array[CPUParticles3D] = []
+var _fx_dust_heavy_pool: Array[CPUParticles3D] = []
+var _fx_spark_pool: Array[CPUParticles3D] = []
+var _fx_ember_pool: Array[CPUParticles3D] = []
+var _fx_blood_spray_pool: Array[CPUParticles3D] = []
+var _fx_blood_spray_heavy_pool: Array[CPUParticles3D] = []
+var _fx_blood_mist_pool: Array[CPUParticles3D] = []
+var _fx_blood_mist_heavy_pool: Array[CPUParticles3D] = []
 var _fx_pool_cursor: Dictionary = {}
 var _fx_pool_hide_tokens: Dictionary = {}
 var _spear_mat_wood_w: StandardMaterial3D
@@ -160,7 +160,7 @@ func _setup_lighting_and_env() -> void:
 	_sun_light.light_energy = 0.92
 	_sun_light.shadow_enabled = true
 	_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	_sun_light.directional_shadow_max_distance = 30.0
+	_sun_light.directional_shadow_max_distance = 24.0
 	_sun_light.shadow_bias = 0.025
 	_sun_light.shadow_normal_bias = 0.85
 	_sun_light.shadow_blur = 0.9
@@ -837,7 +837,7 @@ static func _get_blood_splat_texture(variant: int) -> ImageTexture:
 	return _blood_splat_textures[variant % _blood_splat_textures.size()]
 
 
-func _make_alpha_fade_ramp(base_col: Color, peak_alpha: float) -> GradientTexture1D:
+func _make_alpha_fade_ramp(base_col: Color, peak_alpha: float) -> Gradient:
 	var grad := Gradient.new()
 	grad.offsets = PackedFloat32Array([0.0, 0.14, 0.72, 1.0])
 	grad.colors = PackedColorArray([
@@ -846,37 +846,32 @@ func _make_alpha_fade_ramp(base_col: Color, peak_alpha: float) -> GradientTextur
 		Color(base_col.r * 0.85, base_col.g * 0.85, base_col.b * 0.85, peak_alpha * 0.48),
 		Color(base_col.r * 0.7, base_col.g * 0.7, base_col.b * 0.7, 0.0),
 	])
-	var tex := GradientTexture1D.new()
-	tex.gradient = grad
-	return tex
+	return grad
 
 
-func _make_scale_curve(start_v: float, peak_v: float, end_v: float) -> CurveTexture:
+func _make_scale_curve(start_v: float, peak_v: float, end_v: float) -> Curve:
 	var c := Curve.new()
+	c.max_value = maxf(1.0, maxf(start_v, maxf(peak_v, end_v)))
 	c.add_point(Vector2(0.0, start_v))
 	c.add_point(Vector2(0.28, peak_v))
 	c.add_point(Vector2(1.0, end_v))
-	var ct := CurveTexture.new()
-	ct.curve = c
-	return ct
+	return c
 
 
 func _setup_dust_particles() -> void:
-	_dust_particles = GPUParticles3D.new()
-	_dust_particles.amount = 65
+	_dust_particles = CPUParticles3D.new()
+	_dust_particles.amount = 20
 	_dust_particles.lifetime = 6.5
 	_dust_particles.position = Vector3(0, 3.0, 0)
-
-	var pmat := ParticleProcessMaterial.new()
-	pmat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	pmat.emission_box_extents = Vector3(13.0, 3.2, 13.0)
-	pmat.gravity = Vector3(0.08, 0.06, 0.04)
-	pmat.initial_velocity_min = 0.05
-	pmat.initial_velocity_max = 0.22
-	pmat.scale_min = 0.05
-	pmat.scale_max = 0.12
-	pmat.color = Color(1.0, 0.88, 0.62, 0.55)
-	_dust_particles.process_material = pmat
+	_dust_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_dust_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_dust_particles.emission_box_extents = Vector3(13.0, 3.2, 13.0)
+	_dust_particles.gravity = Vector3(0.08, 0.06, 0.04)
+	_dust_particles.initial_velocity_min = 0.05
+	_dust_particles.initial_velocity_max = 0.22
+	_dust_particles.scale_amount_min = 0.05
+	_dust_particles.scale_amount_max = 0.12
+	_dust_particles.color = Color(1.0, 0.88, 0.62, 0.55)
 
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2(0.16, 0.16)
@@ -890,7 +885,7 @@ func _setup_dust_particles() -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mesh.material = mat
-	_dust_particles.draw_pass_1 = mesh
+	_dust_particles.mesh = mesh
 	add_child(_dust_particles)
 
 
@@ -933,21 +928,21 @@ func _init_fx_pools() -> void:
 
 	# Shared soft-disc texture + curve resources
 	var soft_tex: Texture2D = _get_soft_disc_texture()
-	var burst_curve: CurveTexture = _make_scale_curve(1.0, 0.85, 0.05)
-	var dust_curve: CurveTexture = _make_scale_curve(0.45, 1.0, 1.35)
-	var spark_curve: CurveTexture = _make_scale_curve(1.0, 0.8, 0.05)
-	var ember_curve: CurveTexture = _make_scale_curve(1.0, 0.7, 0.0)
-	var drop_curve: CurveTexture = _make_scale_curve(1.0, 0.9, 0.2)
-	var mist_curve: CurveTexture = _make_scale_curve(0.45, 1.0, 1.25)
+	var burst_curve: Curve = _make_scale_curve(1.0, 0.85, 0.05)
+	var dust_curve: Curve = _make_scale_curve(0.45, 1.0, 1.35)
+	var spark_curve: Curve = _make_scale_curve(1.0, 0.8, 0.05)
+	var ember_curve: Curve = _make_scale_curve(1.0, 0.7, 0.0)
+	var drop_curve: Curve = _make_scale_curve(1.0, 0.9, 0.2)
+	var mist_curve: Curve = _make_scale_curve(0.45, 1.0, 1.25)
 
-	# 1. Impact burst pools (reduced counts: 22 heavy / 14 normal)
+	# 1. Impact burst pools (lean CPUParticles3D, zero transform-feedback hitches)
 	var burst_mesh_gold := BoxMesh.new()
 	burst_mesh_gold.size = Vector3(0.09, 0.09, 0.18)
 	var burst_mat_gold := StandardMaterial3D.new()
 	burst_mat_gold.albedo_color = Color(1.0, 0.88, 0.34)
 	burst_mat_gold.emission_enabled = true
 	burst_mat_gold.emission = Color(1.0, 0.82, 0.24)
-	burst_mat_gold.emission_energy_multiplier = 2.6
+	burst_mat_gold.emission_energy_multiplier = 2.4
 	burst_mat_gold.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	burst_mesh_gold.material = burst_mat_gold
 
@@ -957,25 +952,15 @@ func _init_fx_pools() -> void:
 	burst_mat_fire.albedo_color = Color(1.0, 0.42, 0.16)
 	burst_mat_fire.emission_enabled = true
 	burst_mat_fire.emission = Color(1.0, 0.36, 0.12)
-	burst_mat_fire.emission_energy_multiplier = 2.6
+	burst_mat_fire.emission_energy_multiplier = 2.4
 	burst_mat_fire.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	burst_mesh_fire.material = burst_mat_fire
 
-	var burst_pmat := ParticleProcessMaterial.new()
-	burst_pmat.direction = Vector3(0, 0.85, 0)
-	burst_pmat.spread = 86.0
-	burst_pmat.initial_velocity_min = 2.8
-	burst_pmat.initial_velocity_max = 7.2
-	burst_pmat.gravity = Vector3(0, -11.5, 0)
-	burst_pmat.scale_min = 0.06
-	burst_pmat.scale_max = 0.15
-	burst_pmat.scale_curve = burst_curve
-
 	for i in range(2):
-		_fx_burst_gold_pool.append(_create_pooled_emitter(22, 0.72, burst_pmat, burst_mesh_gold))
-		_fx_burst_fire_pool.append(_create_pooled_emitter(20, 0.68, burst_pmat, burst_mesh_fire))
+		_fx_burst_gold_pool.append(_create_pooled_emitter(14, 0.68, burst_mesh_gold, Vector3(0, 0.85, 0), 86.0, 2.8, 7.2, Vector3(0, -11.5, 0), 0.55, 1.15, burst_curve))
+		_fx_burst_fire_pool.append(_create_pooled_emitter(14, 0.66, burst_mesh_fire, Vector3(0, 0.85, 0), 86.0, 2.8, 7.2, Vector3(0, -11.5, 0), 0.55, 1.15, burst_curve))
 
-	# 2. Dust puff pools (16 heavy / 10 normal)
+	# 2. Dust puff pools
 	var dust_mesh := QuadMesh.new()
 	dust_mesh.size = Vector2(0.46, 0.46)
 	var dust_mat := StandardMaterial3D.new()
@@ -988,57 +973,23 @@ func _init_fx_pools() -> void:
 	dust_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	dust_mesh.material = dust_mat
 
-	var dust_pmat := ParticleProcessMaterial.new()
-	dust_pmat.direction = Vector3(0, 0.32, 0)
-	dust_pmat.spread = 88.0
-	dust_pmat.initial_velocity_min = 0.95
-	dust_pmat.initial_velocity_max = 2.6
-	dust_pmat.damping_min = 1.6
-	dust_pmat.damping_max = 2.8
-	dust_pmat.gravity = Vector3(0, -0.8, 0)
-	dust_pmat.scale_min = 0.22
-	dust_pmat.scale_max = 0.50
-	dust_pmat.scale_curve = dust_curve
-	dust_pmat.color_ramp = _make_alpha_fade_ramp(Color(0.74, 0.62, 0.46, 1.0), 0.48)
-
-	var dust_heavy_pmat := ParticleProcessMaterial.new()
-	dust_heavy_pmat.direction = Vector3(0, 0.32, 0)
-	dust_heavy_pmat.spread = 88.0
-	dust_heavy_pmat.initial_velocity_min = 1.5
-	dust_heavy_pmat.initial_velocity_max = 4.4
-	dust_heavy_pmat.damping_min = 1.6
-	dust_heavy_pmat.damping_max = 2.8
-	dust_heavy_pmat.gravity = Vector3(0, -0.8, 0)
-	dust_heavy_pmat.scale_min = 0.32
-	dust_heavy_pmat.scale_max = 0.78
-	dust_heavy_pmat.scale_curve = dust_curve
-	dust_heavy_pmat.color_ramp = _make_alpha_fade_ramp(Color(0.74, 0.62, 0.46, 1.0), 0.62)
+	var dust_ramp: Gradient = _make_alpha_fade_ramp(Color(0.74, 0.62, 0.46, 1.0), 0.48)
+	var dust_heavy_ramp: Gradient = _make_alpha_fade_ramp(Color(0.74, 0.62, 0.46, 1.0), 0.62)
 
 	for i in range(2):
-		_fx_dust_pool.append(_create_pooled_emitter(10, 0.66, dust_pmat, dust_mesh))
-		_fx_dust_heavy_pool.append(_create_pooled_emitter(16, 0.85, dust_heavy_pmat, dust_mesh))
+		_fx_dust_pool.append(_create_pooled_emitter(8, 0.64, dust_mesh, Vector3(0, 0.32, 0), 88.0, 0.95, 2.6, Vector3(0, -0.8, 0), 0.55, 1.05, dust_curve, dust_ramp, 1.6, 2.8))
+		_fx_dust_heavy_pool.append(_create_pooled_emitter(12, 0.80, dust_mesh, Vector3(0, 0.32, 0), 88.0, 1.5, 4.4, Vector3(0, -0.8, 0), 0.72, 1.35, dust_curve, dust_heavy_ramp, 1.6, 2.8))
 
-	# 3. Steel sparks (18) & amber embers (8)
+	# 3. Steel sparks & amber embers
 	var spark_mesh := BoxMesh.new()
 	spark_mesh.size = Vector3(0.026, 0.30, 0.026)
 	var spark_mat := StandardMaterial3D.new()
 	spark_mat.albedo_color = Color(1.0, 0.95, 0.72)
 	spark_mat.emission_enabled = true
 	spark_mat.emission = Color(1.0, 0.84, 0.36)
-	spark_mat.emission_energy_multiplier = 4.2
+	spark_mat.emission_energy_multiplier = 3.2
 	spark_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	spark_mesh.material = spark_mat
-
-	var spark_pmat := ParticleProcessMaterial.new()
-	spark_pmat.particle_flag_align_y = true
-	spark_pmat.direction = Vector3(0, 0.65, -0.45).normalized()
-	spark_pmat.spread = 82.0
-	spark_pmat.initial_velocity_min = 4.6
-	spark_pmat.initial_velocity_max = 10.6
-	spark_pmat.gravity = Vector3(0, -15.0, 0)
-	spark_pmat.scale_min = 0.55
-	spark_pmat.scale_max = 1.15
-	spark_pmat.scale_curve = spark_curve
 
 	var ember_mesh := SphereMesh.new()
 	ember_mesh.radius = 0.05
@@ -1049,25 +1000,15 @@ func _init_fx_pools() -> void:
 	ember_mat.albedo_color = Color(1.0, 0.62, 0.18)
 	ember_mat.emission_enabled = true
 	ember_mat.emission = Color(1.0, 0.48, 0.10)
-	ember_mat.emission_energy_multiplier = 3.2
+	ember_mat.emission_energy_multiplier = 2.6
 	ember_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	ember_mesh.material = ember_mat
 
-	var ember_pmat := ParticleProcessMaterial.new()
-	ember_pmat.direction = Vector3(0, 0.8, 0)
-	ember_pmat.spread = 95.0
-	ember_pmat.initial_velocity_min = 1.6
-	ember_pmat.initial_velocity_max = 4.2
-	ember_pmat.gravity = Vector3(0, -5.5, 0)
-	ember_pmat.scale_min = 0.04
-	ember_pmat.scale_max = 0.09
-	ember_pmat.scale_curve = ember_curve
-
 	for i in range(2):
-		_fx_spark_pool.append(_create_pooled_emitter(18, 0.36, spark_pmat, spark_mesh))
-		_fx_ember_pool.append(_create_pooled_emitter(8, 0.56, ember_pmat, ember_mesh))
+		_fx_spark_pool.append(_create_pooled_emitter(14, 0.34, spark_mesh, Vector3(0, 0.65, -0.45).normalized(), 82.0, 4.6, 10.6, Vector3(0, -15.0, 0), 0.55, 1.15, spark_curve, null, 0.0, 0.0, true))
+		_fx_ember_pool.append(_create_pooled_emitter(6, 0.52, ember_mesh, Vector3(0, 0.8, 0), 95.0, 1.6, 4.2, Vector3(0, -5.5, 0), 0.45, 0.95, ember_curve))
 
-	# 4. Blood droplet spray (32 intense / 20 normal) & mist (16 intense / 10 normal)
+	# 4. Blood droplet spray & mist
 	var drop_mesh := SphereMesh.new()
 	drop_mesh.radius = 0.048
 	drop_mesh.height = 0.165
@@ -1075,34 +1016,12 @@ func _init_fx_pools() -> void:
 	drop_mesh.rings = 3
 	var drop_mat := StandardMaterial3D.new()
 	drop_mat.albedo_color = Color(0.46, 0.015, 0.02)
-	drop_mat.roughness = 0.14
-	drop_mat.metallic = 0.08
+	drop_mat.roughness = 0.24
+	drop_mat.metallic = 0.06
 	drop_mat.emission_enabled = true
 	drop_mat.emission = Color(0.30, 0.01, 0.015)
-	drop_mat.emission_energy_multiplier = 0.42
+	drop_mat.emission_energy_multiplier = 0.36
 	drop_mesh.material = drop_mat
-
-	var spray_pmat := ParticleProcessMaterial.new()
-	spray_pmat.particle_flag_align_y = true
-	spray_pmat.direction = Vector3(0, 0.28, -1.0).normalized()
-	spray_pmat.spread = 52.0
-	spray_pmat.initial_velocity_min = 2.6
-	spray_pmat.initial_velocity_max = 6.8
-	spray_pmat.gravity = Vector3(0, -13.5, 0)
-	spray_pmat.scale_min = 0.45
-	spray_pmat.scale_max = 1.05
-	spray_pmat.scale_curve = drop_curve
-
-	var spray_heavy_pmat := ParticleProcessMaterial.new()
-	spray_heavy_pmat.particle_flag_align_y = true
-	spray_heavy_pmat.direction = Vector3(0, 0.28, -1.0).normalized()
-	spray_heavy_pmat.spread = 44.0
-	spray_heavy_pmat.initial_velocity_min = 3.4
-	spray_heavy_pmat.initial_velocity_max = 9.2
-	spray_heavy_pmat.gravity = Vector3(0, -13.5, 0)
-	spray_heavy_pmat.scale_min = 0.55
-	spray_heavy_pmat.scale_max = 1.35
-	spray_heavy_pmat.scale_curve = drop_curve
 
 	var mist_mesh := QuadMesh.new()
 	mist_mesh.size = Vector2(0.42, 0.42)
@@ -1116,37 +1035,14 @@ func _init_fx_pools() -> void:
 	mist_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	mist_mesh.material = mist_mat
 
-	var mist_pmat := ParticleProcessMaterial.new()
-	mist_pmat.direction = Vector3(0, 0.35, -0.55).normalized()
-	mist_pmat.spread = 88.0
-	mist_pmat.initial_velocity_min = 1.3
-	mist_pmat.initial_velocity_max = 2.8
-	mist_pmat.damping_min = 2.0
-	mist_pmat.damping_max = 3.2
-	mist_pmat.gravity = Vector3(0, -3.8, 0)
-	mist_pmat.scale_min = 0.30
-	mist_pmat.scale_max = 0.65
-	mist_pmat.scale_curve = mist_curve
-	mist_pmat.color_ramp = _make_alpha_fade_ramp(Color(0.54, 0.02, 0.025, 1.0), 0.66)
+	var mist_ramp: Gradient = _make_alpha_fade_ramp(Color(0.54, 0.02, 0.025, 1.0), 0.64)
+	var mist_heavy_ramp: Gradient = _make_alpha_fade_ramp(Color(0.54, 0.02, 0.025, 1.0), 0.74)
 
-	var mist_heavy_pmat := ParticleProcessMaterial.new()
-	mist_heavy_pmat.direction = Vector3(0, 0.35, -0.55).normalized()
-	mist_heavy_pmat.spread = 88.0
-	mist_heavy_pmat.initial_velocity_min = 1.3
-	mist_heavy_pmat.initial_velocity_max = 4.0
-	mist_heavy_pmat.damping_min = 2.0
-	mist_heavy_pmat.damping_max = 3.2
-	mist_heavy_pmat.gravity = Vector3(0, -3.8, 0)
-	mist_heavy_pmat.scale_min = 0.42
-	mist_heavy_pmat.scale_max = 0.92
-	mist_heavy_pmat.scale_curve = mist_curve
-	mist_heavy_pmat.color_ramp = _make_alpha_fade_ramp(Color(0.54, 0.02, 0.025, 1.0), 0.78)
-
-	for i in range(3):
-		_fx_blood_spray_pool.append(_create_pooled_emitter(20, 0.72, spray_pmat, drop_mesh))
-		_fx_blood_spray_heavy_pool.append(_create_pooled_emitter(32, 0.85, spray_heavy_pmat, drop_mesh))
-		_fx_blood_mist_pool.append(_create_pooled_emitter(10, 0.60, mist_pmat, mist_mesh))
-		_fx_blood_mist_heavy_pool.append(_create_pooled_emitter(16, 0.76, mist_heavy_pmat, mist_mesh))
+	for i in range(2):
+		_fx_blood_spray_pool.append(_create_pooled_emitter(14, 0.70, drop_mesh, Vector3(0, 0.28, -1.0).normalized(), 52.0, 2.6, 6.8, Vector3(0, -13.5, 0), 0.45, 1.05, drop_curve, null, 0.0, 0.0, true))
+		_fx_blood_spray_heavy_pool.append(_create_pooled_emitter(22, 0.82, drop_mesh, Vector3(0, 0.28, -1.0).normalized(), 44.0, 3.4, 9.2, Vector3(0, -13.5, 0), 0.55, 1.35, drop_curve, null, 0.0, 0.0, true))
+		_fx_blood_mist_pool.append(_create_pooled_emitter(7, 0.58, mist_mesh, Vector3(0, 0.35, -0.55).normalized(), 88.0, 1.3, 2.8, Vector3(0, -3.8, 0), 0.62, 1.15, mist_curve, mist_ramp, 2.0, 3.2))
+		_fx_blood_mist_heavy_pool.append(_create_pooled_emitter(11, 0.72, mist_mesh, Vector3(0, 0.35, -0.55).normalized(), 88.0, 1.3, 4.0, Vector3(0, -3.8, 0), 0.78, 1.45, mist_curve, mist_heavy_ramp, 2.0, 3.2))
 
 	# 5. Shared checkmate spear meshes & materials
 	_spear_mat_wood_w = StandardMaterial3D.new()
@@ -1199,26 +1095,57 @@ func _init_fx_pools() -> void:
 	_spear_mesh_trail.height = 1.6
 
 
-func _create_pooled_emitter(amount: int, lifetime: float, pmat: ParticleProcessMaterial, draw_mesh: Mesh) -> GPUParticles3D:
-	var p := GPUParticles3D.new()
+func _create_pooled_emitter(
+	amount: int,
+	lifetime: float,
+	draw_mesh: Mesh,
+	dir: Vector3,
+	spread: float,
+	vel_min: float,
+	vel_max: float,
+	grav: Vector3,
+	scale_min: float,
+	scale_max: float,
+	scale_curve: Curve = null,
+	ramp: Gradient = null,
+	damp_min: float = 0.0,
+	damp_max: float = 0.0,
+	align_y: bool = false
+) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
 	p.one_shot = true
 	p.explosiveness = 0.95
 	p.emitting = false
 	p.visible = false
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.amount = amount
 	p.lifetime = lifetime
-	p.process_material = pmat
-	p.draw_pass_1 = draw_mesh
+	p.mesh = draw_mesh
+	p.direction = dir
+	p.spread = spread
+	p.initial_velocity_min = vel_min
+	p.initial_velocity_max = vel_max
+	p.gravity = grav
+	p.scale_amount_min = scale_min
+	p.scale_amount_max = scale_max
+	if scale_curve != null:
+		p.scale_amount_curve = scale_curve
+	if ramp != null:
+		p.color_ramp = ramp
+	if damp_max > 0.0:
+		p.damping_min = damp_min
+		p.damping_max = damp_max
+	p.particle_flag_align_y = align_y
 	add_child(p)
 	return p
 
 
-func _fire_pooled_emitter(pool_key: String, pool: Array[GPUParticles3D], pos: Vector3, rot_basis_target: Vector3 = Vector3.ZERO) -> void:
+func _fire_pooled_emitter(pool_key: String, pool: Array[CPUParticles3D], pos: Vector3, rot_basis_target: Vector3 = Vector3.ZERO) -> void:
 	if pool.is_empty() or not is_inside_tree():
 		return
 	var idx: int = int(_fx_pool_cursor.get(pool_key, 0)) % pool.size()
 	_fx_pool_cursor[pool_key] = idx + 1
-	var p: GPUParticles3D = pool[idx]
+	var p: CPUParticles3D = pool[idx]
 	if p == null or not is_instance_valid(p):
 		return
 	p.global_position = pos
@@ -1465,7 +1392,7 @@ func set_graphics_quality(level: int) -> void:
 	if _sun_light != null:
 		_sun_light.shadow_enabled = (_graphics_quality >= 1)
 		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-		_sun_light.directional_shadow_max_distance = 30.0
+		_sun_light.directional_shadow_max_distance = 24.0
 		_sun_light.light_energy = 0.86 if _graphics_quality == 0 else (0.92 if _graphics_quality == 1 else 0.96)
 	if _rim_light != null:
 		_rim_light.light_energy = 0.16 if _graphics_quality == 0 else (0.18 if _graphics_quality == 1 else 0.20)
