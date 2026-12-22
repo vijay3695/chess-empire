@@ -28,9 +28,9 @@ var _game_session_id: int = 0
 var _anim_token: int = 0
 var _ai_token: int = 0
 var _anim_start_ms: int = 0
-var _anim_timeout_ms: int = 6000
-const DEFAULT_ANIM_TIMEOUT_MS := 6000
-const CHECKMATE_ANIM_TIMEOUT_MS := 12000
+var _anim_timeout_ms: int = 3500
+const DEFAULT_ANIM_TIMEOUT_MS := 3500
+const CHECKMATE_ANIM_TIMEOUT_MS := 8000
 var _ai_start_ms: int = 0
 var _ai_timeout_ms: int = 4500
 var _last_hover_sq: int = -1
@@ -88,6 +88,7 @@ func _ready() -> void:
 		ui_mgr.update_camera_mode_ui(mode)
 	)
 
+	battlefield.set_graphics_quality(ui_mgr.config_graphics)
 	_spawn_all_pieces_from_engine()
 	_on_start_game({
 		"vs_ai": ui_mgr.config_vs_ai,
@@ -418,15 +419,17 @@ func _verify_and_sync_board_visuals() -> void:
 		var pn: ChessPiece = _piece_nodes.get(sq, null)
 		if p == ChessEngine.EMPTY:
 			if pn != null:
-				needs_rebuild = true
-				break
+				_piece_nodes.erase(sq)
+				if is_instance_valid(pn):
+					pn.queue_free()
 		else:
-			if pn == null or not is_instance_valid(pn):
+			if pn == null or not is_instance_valid(pn) or pn.is_defeated():
 				needs_rebuild = true
 				break
-			if pn.piece_type != ChessEngine.piece_type(p) or pn.piece_color != ChessEngine.piece_color(p):
-				needs_rebuild = true
-				break
+			var want_type: int = ChessEngine.piece_type(p)
+			var want_color: int = ChessEngine.piece_color(p)
+			if pn.piece_type != want_type or pn.piece_color != want_color:
+				pn.setup(want_type, want_color, sq)
 			pn.board_square = sq
 			pn.position = battlefield.square_to_world(sq)
 
@@ -1001,24 +1004,9 @@ func _reset_time_scale() -> void:
 	Engine.time_scale = 1.0
 
 
-func _trigger_hitstop(freeze_sec: float, freeze_scale: float, follow_slowmo_sec: float = 0.0, follow_scale: float = 0.55) -> void:
-	_time_scale_token += 1
-	var tok: int = _time_scale_token
-	Engine.time_scale = clampf(freeze_scale, 0.25, 1.0)
-	var t1: SceneTreeTimer = get_tree().create_timer(clampf(freeze_sec, 0.01, 0.12), true, false, true)
-	t1.timeout.connect(func() -> void:
-		if tok != _time_scale_token:
-			return
-		if follow_slowmo_sec > 0.005:
-			Engine.time_scale = clampf(follow_scale, 0.35, 1.0)
-			var t2: SceneTreeTimer = get_tree().create_timer(clampf(follow_slowmo_sec, 0.01, 0.18), true, false, true)
-			t2.timeout.connect(func() -> void:
-				if tok == _time_scale_token:
-					Engine.time_scale = 1.0
-			)
-		else:
-			Engine.time_scale = 1.0
-	)
+func _trigger_hitstop(_freeze_sec: float, _freeze_scale: float, _follow_slowmo_sec: float = 0.0, _follow_scale: float = 0.55) -> void:
+	# Intentionally leave Engine.time_scale at 1.0 on WebGL2 to avoid timing skew across tweens/timers.
+	_reset_time_scale()
 
 
 func _update_check_visuals() -> void:

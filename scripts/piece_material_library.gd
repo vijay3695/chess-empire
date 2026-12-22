@@ -74,7 +74,8 @@ static func _make_armor_shader_mat(
 	metallic: float,
 	roughness: float,
 	patina_str: float,
-	rim_str: float
+	rim_str: float,
+	base_emission: float = 0.0
 ) -> Material:
 	var sh: Shader = _get_armor_shader()
 	if sh == null:
@@ -100,6 +101,7 @@ static func _make_armor_shader_mat(
 	sm.set_shader_parameter("patina_strength", patina_str)
 	sm.set_shader_parameter("rim_strength", rim_str)
 	sm.set_shader_parameter("rim_power", 3.0)
+	sm.set_shader_parameter("base_emission_strength", base_emission)
 	return sm
 
 
@@ -153,9 +155,9 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 	var pal: Dictionary = {}
 
 	# 1. Battle-worn woven linen & royal brocade tunics / saris / dhotis / caparisons
-	var cloth_tint: Color = Color(0.99, 0.96, 0.90) if is_white else Color(0.14, 0.14, 0.17)
+	var cloth_tint: Color = Color(0.99, 0.96, 0.90) if is_white else Color(0.32, 0.34, 0.56)
 	if is_royal:
-		cloth_tint = Color(1.0, 0.98, 0.92) if is_white else Color(0.11, 0.11, 0.14)
+		cloth_tint = Color(1.0, 0.98, 0.92) if is_white else Color(0.28, 0.30, 0.52)
 	pal["Mat_Cloth"] = _make_triplanar_pbr(
 		"cloth_alb", "cloth_nrm", "cloth_rgh",
 		cloth_tint,
@@ -163,8 +165,8 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 		0.84,
 		0.03,
 		0.95,
-		0.16 if not is_white else 0.08,
-		0.4
+		0.24 if not is_white else 0.08,
+		0.45
 	)
 
 	# 2. Hammered & engraved metallic battle armor (tuned for WebGL2 gl_compatibility specular contrast)
@@ -183,18 +185,20 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 			0.38
 		)
 	else:
-		var obs_tint: Color = Color(0.34, 0.36, 0.44) if is_royal else Color(0.28, 0.30, 0.38)
+		# Use brighter steel base texture so Obsidian reads as crisp blue-steel instead of crushing to black
+		var obs_tint: Color = Color(1.18, 1.32, 1.78) if is_royal else Color(1.05, 1.20, 1.65)
 		pal["Mat_Armor"] = _make_armor_shader_mat(
-			"armor_dark_alb", "armor_dark_nrm", "armor_dark_rgh",
+			"steel_alb", "armor_dark_nrm", "armor_dark_rgh",
 			obs_tint,
-			Color(0.08, 0.09, 0.12),
-			Color(0.72, 0.82, 1.0),
+			Color(0.20, 0.24, 0.36),
+			Color(0.76, 0.88, 1.0),
 			3.0,
-			1.18,
+			1.10,
 			0.62,
-			0.26 if is_royal else 0.30,
-			0.26,
-			0.56
+			0.28 if is_royal else 0.30,
+			0.20,
+			0.60,
+			0.10
 		)
 
 	# 3. Chased temple-filigree metallic trim (crowns, lion relief, elephant headplate, gold borders)
@@ -214,68 +218,69 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 	else:
 		pal["Mat_Trim"] = _make_armor_shader_mat(
 			"trim_alb", "trim_nrm", "trim_rgh",
-			Color(1.24, 0.94, 0.42),
-			Color(0.22, 0.14, 0.06),
-			Color(1.0, 0.86, 0.50),
+			Color(1.55, 1.25, 0.68),
+			Color(0.30, 0.20, 0.10),
+			Color(1.0, 0.90, 0.58),
 			4.4,
-			1.10,
-			0.66,
-			0.22,
-			0.26,
-			0.52
+			1.05,
+			0.72,
+			0.24,
+			0.20,
+			0.56,
+			0.08
 		)
 
 	# 4. Sun-weathered warrior skin with subtle micro-pore normal & warm rim
-	var skin_tint: Color = Color(0.62, 0.41, 0.27) if is_white else Color(0.50, 0.33, 0.22)
+	var skin_tint: Color = Color(0.74, 0.50, 0.34) if is_white else Color(0.66, 0.45, 0.32)
 	var m_skin: StandardMaterial3D = _make_triplanar_pbr(
 		"", "leather_nrm", "",
 		skin_tint,
 		8.5,
-		0.64,
+		0.66,
 		0.0,
 		0.14,
-		0.22,
+		0.26,
 		0.65
 	)
 	pal["Mat_Skin"] = m_skin
 
 	# 5. Folded Damascus forged battle steel (blades, spearheads)
-	var steel_tint: Color = Color(1.0, 1.0, 1.0) if is_white else Color(0.88, 0.91, 0.98)
+	var steel_tint: Color = Color(1.0, 1.0, 1.0) if is_white else Color(0.95, 0.98, 1.06)
 	pal["Mat_Metal"] = _make_triplanar_pbr(
 		"steel_alb", "steel_nrm", "steel_rgh",
 		steel_tint,
 		3.8,
-		0.26,
-		0.86,
+		0.24,
+		0.88,
 		0.65,
-		0.36,
+		0.40,
 		0.25
 	)
 
-	# 6. Royal crimson sash (White King) & deep royal accent brocade
-	var accent_tint: Color = Color(0.80, 0.12, 0.10) if is_white else Color(0.24, 0.20, 0.24)
+	# 6. Royal crimson sash (White King) & royal indigo accent brocade (Obsidian)
+	var accent_tint: Color = Color(0.80, 0.12, 0.10) if is_white else Color(0.34, 0.44, 0.86)
 	pal["Mat_Accent"] = _make_triplanar_pbr(
 		"cloth_alb", "cloth_nrm", "cloth_rgh",
 		accent_tint,
 		3.2,
-		0.72,
-		0.08,
+		0.70,
+		0.06,
 		0.9,
-		0.16,
+		0.24,
 		0.5
 	)
 
 	# 6b. Chariot Royal Tiger Emblem Banner (double-sided UV mapped)
 	var m_banner := StandardMaterial3D.new()
 	m_banner.albedo_texture = _get_tex("banner_white" if is_white else "banner_black")
-	m_banner.albedo_color = Color(1.0, 1.0, 1.0)
+	m_banner.albedo_color = Color(1.0, 1.0, 1.0) if is_white else Color(1.25, 1.25, 1.32)
 	m_banner.roughness = 0.72
 	m_banner.metallic = 0.08
 	m_banner.cull_mode = BaseMaterial3D.CULL_DISABLED
 	pal["Mat_Banner"] = m_banner
 
 	# 7. Aged carved royal teak wood (chariot deck, spear shafts)
-	var wood_tint: Color = Color(0.92, 0.76, 0.58) if is_white else Color(0.46, 0.34, 0.28)
+	var wood_tint: Color = Color(0.92, 0.76, 0.58) if is_white else Color(0.82, 0.70, 0.58)
 	pal["Mat_Wood"] = _make_triplanar_pbr(
 		"wood_alb", "wood_nrm", "wood_rgh",
 		wood_tint,
@@ -283,17 +288,17 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 		0.74,
 		0.04,
 		1.0,
-		0.10,
+		0.14,
 		0.4
 	)
 
 	# 8. Aged carved ivory tusks
-	var ivory_tint: Color = Color(0.97, 0.92, 0.80) if is_white else Color(0.90, 0.84, 0.72)
+	var ivory_tint: Color = Color(0.97, 0.92, 0.80) if is_white else Color(0.90, 0.86, 0.76)
 	var m_ivory: StandardMaterial3D = _make_triplanar_pbr(
 		"", "wood_nrm", "",
 		ivory_tint,
 		4.5,
-		0.30,
+		0.32,
 		0.03,
 		0.18,
 		0.18,
@@ -306,32 +311,32 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 
 	# 9. Realistic Warhorse coat & War Elephant wrinkled hide
 	if piece_type == ChessEngine.KNIGHT:
-		var horse_tint: Color = Color(0.98, 0.96, 0.92) if is_white else Color(0.15, 0.14, 0.18)
+		var horse_tint: Color = Color(0.98, 0.96, 0.92) if is_white else Color(0.52, 0.52, 0.68)
 		pal["Mat_Mount"] = _make_triplanar_pbr(
 			"horse_alb", "horse_nrm", "horse_rgh",
 			horse_tint,
 			2.8,
-			0.48 if is_white else 0.40,
+			0.48 if is_white else 0.46,
 			0.05,
 			0.85,
-			0.26 if is_white else 0.42,
-			0.45
+			0.26 if is_white else 0.48,
+			0.48
 		)
 	else:
-		var ele_tint: Color = Color(0.68, 0.65, 0.62) if is_white else Color(0.36, 0.35, 0.40)
+		var ele_tint: Color = Color(0.76, 0.72, 0.66) if is_white else Color(0.78, 0.80, 0.92)
 		pal["Mat_Mount"] = _make_triplanar_pbr(
 			"elephant_alb", "elephant_nrm", "elephant_rgh",
 			ele_tint,
 			2.2,
-			0.86 if is_white else 0.80,
+			0.84 if is_white else 0.80,
 			0.02,
-			1.40,
-			0.18 if is_white else 0.28,
+			1.25,
+			0.20 if is_white else 0.36,
 			0.5
 		)
 
 	# 10. Glossy warhorse mane/tail & warrior hair/mustache/beard
-	var hair_tint: Color = Color(0.10, 0.08, 0.08) if is_white else Color(0.07, 0.07, 0.09)
+	var hair_tint: Color = Color(0.12, 0.09, 0.08) if is_white else Color(0.12, 0.12, 0.18)
 	pal["Mat_Hair"] = _make_triplanar_pbr(
 		"", "horse_nrm", "",
 		hair_tint,
@@ -339,12 +344,12 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 		0.60,
 		0.05,
 		0.45,
-		0.22,
+		0.24,
 		0.3
 	)
 
 	# 11. Tooled & stitched battle leather
-	var leather_tint: Color = Color(0.78, 0.56, 0.38) if is_white else Color(0.36, 0.28, 0.24)
+	var leather_tint: Color = Color(0.84, 0.62, 0.44) if is_white else Color(0.78, 0.68, 0.60)
 	pal["Mat_Leather"] = _make_triplanar_pbr(
 		"leather_alb", "leather_nrm", "leather_rgh",
 		leather_tint,
@@ -352,27 +357,27 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 		0.66,
 		0.04,
 		1.0,
-		0.14,
+		0.18,
 		0.4
 	)
 
 	# 12. Carved stone accents
 	var m_stone := StandardMaterial3D.new()
-	m_stone.albedo_color = Color(0.78, 0.74, 0.66) if is_white else Color(0.20, 0.19, 0.24)
-	m_stone.roughness = 0.72
+	m_stone.albedo_color = Color(0.78, 0.74, 0.66) if is_white else Color(0.44, 0.44, 0.52)
+	m_stone.roughness = 0.74
 	pal["Mat_Stone"] = m_stone
 
 	# 13. Faceted royal crown & shield jewels (Ruby for White & Gold, Sapphire for Black & Bronze)
 	var m_gem := StandardMaterial3D.new()
-	m_gem.albedo_color = Color(0.90, 0.08, 0.14) if is_white else Color(0.14, 0.50, 0.96)
-	m_gem.metallic = 0.26
-	m_gem.roughness = 0.10
+	m_gem.albedo_color = Color(0.95, 0.10, 0.16) if is_white else Color(0.20, 0.55, 1.0)
+	m_gem.metallic = 0.25
+	m_gem.roughness = 0.12
 	m_gem.clearcoat_enabled = true
 	m_gem.clearcoat = 0.90
 	m_gem.clearcoat_roughness = 0.08
 	m_gem.emission_enabled = true
-	m_gem.emission = Color(0.78, 0.07, 0.12) if is_white else Color(0.14, 0.44, 0.90)
-	m_gem.emission_energy_multiplier = 0.85
+	m_gem.emission = Color(0.84, 0.08, 0.14) if is_white else Color(0.18, 0.50, 1.0)
+	m_gem.emission_energy_multiplier = 0.90
 	pal["Mat_Gem"] = m_gem
 
 	_palette_cache[cache_key] = pal

@@ -79,7 +79,7 @@ var config_player_color: int = ChessEngine.WHITE
 var config_difficulty: int = ChessAI.Difficulty.INTERMEDIATE
 var config_cinematic: bool = true
 var config_auto_flip: bool = false
-var config_graphics: int = 2
+var config_graphics: int = 1
 
 const PIECE_UNICODE := {
 	ChessEngine.PAWN: "♟",
