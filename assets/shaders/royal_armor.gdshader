@@ -29,37 +29,37 @@ void vertex() {
 
 void fragment() {
 	vec3 obj_n = normalize(local_nrm);
-	vec3 blend = pow(abs(obj_n), vec3(4.0));
-	blend /= max(blend.x + blend.y + blend.z, 0.0001);
+	vec3 an = abs(obj_n);
 
-	vec2 uv_xy = local_pos.xy * triplanar_scale;
-	vec2 uv_zy = local_pos.zy * triplanar_scale;
-	vec2 uv_xz = local_pos.xz * triplanar_scale;
+	// Dominant-axis planar projection: 3 texture fetches instead of 9 (3x less WebGL2 bandwidth)
+	vec2 uv_p;
+	float axis_mode;
+	if (an.z >= an.x && an.z >= an.y) {
+		uv_p = local_pos.xy * triplanar_scale;
+		axis_mode = 0.0;
+	} else if (an.x >= an.y) {
+		uv_p = local_pos.zy * triplanar_scale;
+		axis_mode = 1.0;
+	} else {
+		uv_p = local_pos.xz * triplanar_scale;
+		axis_mode = 2.0;
+	}
 
-	vec3 alb_xy = texture(albedo_tex, uv_xy).rgb;
-	vec3 alb_zy = texture(albedo_tex, uv_zy).rgb;
-	vec3 alb_xz = texture(albedo_tex, uv_xz).rgb;
-	vec3 tex_alb = alb_xy * blend.z + alb_zy * blend.x + alb_xz * blend.y;
+	vec3 tex_alb = texture(albedo_tex, uv_p).rgb;
+	float tex_r = texture(roughness_tex, uv_p).r;
+	vec3 n_sample = texture(normal_tex, uv_p).xyz * 2.0 - 1.0;
 
-	float r_xy = texture(roughness_tex, uv_xy).r;
-	float r_zy = texture(roughness_tex, uv_zy).r;
-	float r_xz = texture(roughness_tex, uv_xz).r;
-	float tex_r = r_xy * blend.z + r_zy * blend.x + r_xz * blend.y;
-
-	// Object-space triplanar normal perturbation (works cleanly even on UV-less meshes)
-	vec3 n_xy = texture(normal_tex, uv_xy).xyz * 2.0 - 1.0;
-	vec3 n_zy = texture(normal_tex, uv_zy).xyz * 2.0 - 1.0;
-	vec3 n_xz = texture(normal_tex, uv_xz).xyz * 2.0 - 1.0;
-
-	float sx = obj_n.x >= 0.0 ? 1.0 : -1.0;
-	float sy = obj_n.y >= 0.0 ? 1.0 : -1.0;
-	float sz = obj_n.z >= 0.0 ? 1.0 : -1.0;
-
-	vec3 pert_xy = vec3(n_xy.x * normal_strength, n_xy.y * normal_strength, abs(obj_n.z) * sz);
-	vec3 pert_zy = vec3(abs(obj_n.x) * sx, n_zy.y * normal_strength, n_zy.x * normal_strength);
-	vec3 pert_xz = vec3(n_xz.x * normal_strength, abs(obj_n.y) * sy, n_xz.y * normal_strength);
-
-	vec3 blended_obj_n = normalize(pert_xy * blend.z + pert_zy * blend.x + pert_xz * blend.y);
+	vec3 blended_obj_n;
+	if (axis_mode < 0.5) {
+		float sz = obj_n.z >= 0.0 ? 1.0 : -1.0;
+		blended_obj_n = normalize(vec3(n_sample.x * normal_strength, n_sample.y * normal_strength, max(an.z, 0.2) * sz));
+	} else if (axis_mode < 1.5) {
+		float sx = obj_n.x >= 0.0 ? 1.0 : -1.0;
+		blended_obj_n = normalize(vec3(max(an.x, 0.2) * sx, n_sample.y * normal_strength, n_sample.x * normal_strength));
+	} else {
+		float sy = obj_n.y >= 0.0 ? 1.0 : -1.0;
+		blended_obj_n = normalize(vec3(n_sample.x * normal_strength, max(an.y, 0.2) * sy, n_sample.y * normal_strength));
+	}
 	vec3 view_n = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(blended_obj_n, 0.0)).xyz);
 	NORMAL = view_n;
 
@@ -67,16 +67,16 @@ void fragment() {
 	float lum = dot(tex_alb, vec3(0.299, 0.587, 0.114));
 	float raised = smoothstep(0.18, 0.68, lum);
 	vec3 base_col = tex_alb * albedo_tint.rgb;
-	vec3 final_alb = mix(mix(base_col, patina_color.rgb * base_col * 1.4, patina_strength), base_col, raised);
+	vec3 final_alb = mix(mix(base_col, patina_color.rgb * base_col * 1.3, patina_strength), base_col, raised);
 
-	// Crisp metallic Fresnel rim sheen so dark obsidian/bronze & gold edges catch battlefield light
+	// Crisp neutral Fresnel sheen so dark gunmetal/black armor edges catch daylight cleanly
 	float ndotv = max(dot(view_n, VIEW), 0.0);
 	float fresnel = pow(1.0 - ndotv, rim_power);
 	float sheen_mask = mix(0.45, 1.0, raised);
 
-	ALBEDO = final_alb + rim_color.rgb * (fresnel * rim_strength * 0.55 * sheen_mask);
+	ALBEDO = final_alb + rim_color.rgb * (fresnel * rim_strength * 0.42 * sheen_mask);
 	METALLIC = clamp(metallic_base * mix(0.72, 1.04, raised), 0.0, 1.0);
-	ROUGHNESS = clamp(roughness_base + (tex_r - 0.5) * roughness_contrast + (1.0 - raised) * 0.14, 0.12, 0.88);
-	SPECULAR = 0.62;
-	EMISSION = rim_color.rgb * (fresnel * rim_strength * 0.24 * sheen_mask) + final_alb * base_emission_strength;
+	ROUGHNESS = clamp(roughness_base + (tex_r - 0.5) * roughness_contrast + (1.0 - raised) * 0.14, 0.14, 0.88);
+	SPECULAR = 0.56;
+	EMISSION = rim_color.rgb * (fresnel * rim_strength * 0.10 * sheen_mask) + final_alb * base_emission_strength;
 }

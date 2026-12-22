@@ -28,9 +28,9 @@ var _game_session_id: int = 0
 var _anim_token: int = 0
 var _ai_token: int = 0
 var _anim_start_ms: int = 0
-var _anim_timeout_ms: int = 3500
-const DEFAULT_ANIM_TIMEOUT_MS := 3500
-const CHECKMATE_ANIM_TIMEOUT_MS := 8000
+var _anim_timeout_ms: int = 7500
+const DEFAULT_ANIM_TIMEOUT_MS := 7500
+const CHECKMATE_ANIM_TIMEOUT_MS := 12000
 var _ai_start_ms: int = 0
 var _ai_timeout_ms: int = 4500
 var _last_hover_sq: int = -1
@@ -1031,8 +1031,8 @@ func _play_check_sequence(attacker_node: ChessPiece, anim_tok: int) -> void:
 	var ksq: int = engine.find_king(engine.turn)
 	var king_world: Vector3 = battlefield.square_to_world(ksq)
 
-	audio_mgr.play_sfx("check", 0.03)
-	audio_mgr.play_sfx_scaled("war_drum_hit", 0.72, 0.04)
+	audio_mgr.play_sfx_scaled("check", 0.78, 0.02)
+	audio_mgr.play_sfx_scaled("war_drum_hit", 0.28, 0.04)
 	ui_mgr.show_check_banner()
 
 	if _cinematic_mode and attacker_node != null and is_instance_valid(attacker_node):
@@ -1054,8 +1054,8 @@ func _play_checkmate_sequence(attacker_node: ChessPiece, anim_tok: int) -> void:
 	var king_world: Vector3 = battlefield.square_to_world(ksq)
 	var defeated_king: ChessPiece = _piece_nodes.get(ksq, null)
 
-	audio_mgr.play_sfx("checkmate", 0.02)
-	audio_mgr.play_sfx_scaled("war_drum_charge", 0.90, 0.03)
+	audio_mgr.play_sfx_scaled("checkmate", 0.78, 0.02)
+	audio_mgr.play_sfx_scaled("war_drum_charge", 0.48, 0.03)
 	ui_mgr.show_state_banner("CHECKMATE", Color(0.64, 0.08, 0.08, 0.96))
 
 	# Determine board Chebyshev distance between checkmating attacker and defeated King

@@ -205,8 +205,8 @@ func focus_capture_duel(
 	var best_side_sign: float = 1.0
 
 	var angle_offsets: Array[float] = [deg_to_rad(68.0), deg_to_rad(-68.0), deg_to_rad(84.0), deg_to_rad(-84.0), deg_to_rad(104.0), deg_to_rad(-104.0)]
-	var pitch_candidates: Array[float] = [-21.0, -25.5, -31.0]
-	var dist_candidates: Array[float] = [6.9, 7.8, 8.8]
+	var pitch_candidates: Array[float] = [-23.0, -27.5, -33.0]
+	var dist_candidates: Array[float] = [8.2, 9.2, 10.2]
 
 	for ang_off: float in angle_offsets:
 		var cand_yaw: float = duel_yaw + ang_off
@@ -224,9 +224,9 @@ func focus_capture_duel(
 
 				# Prefer closer yaw continuity so camera glides smoothly without whipping 180 deg
 				score -= yaw_delta * 1.45
-				# Prefer intimate dramatic framing (around -21 to -25 deg, dist ~7.2)
-				score -= absf(p_deg + 22.0) * 0.12
-				score -= absf(d_cand - 7.3) * 0.35
+				# Prefer clean readable framing showing both combatants and weapons
+				score -= absf(p_deg + 25.0) * 0.12
+				score -= absf(d_cand - 8.6) * 0.35
 
 				# Keep well above the granite board & rim trim
 				if cam_pos.y < 2.05:
