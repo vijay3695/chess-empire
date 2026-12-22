@@ -2,6 +2,7 @@ class_name PieceMaterialLibrary
 extends RefCounted
 
 const ARMOR_SHADER_PATH := "res://assets/shaders/royal_armor.gdshader"
+const PALETTE_SHADER_PATH := "res://assets/shaders/palette.gdshader"
 
 const TEX_PATHS := {
 	"armor_gold_alb": "res://assets/textures/pieces/armor_hammered_gold.jpg",
@@ -40,6 +41,7 @@ const TEX_PATHS := {
 
 static var _tex_cache: Dictionary = {}
 static var _armor_shader: Shader = null
+static var _palette_shader: Shader = null
 static var _palette_cache: Dictionary = {}
 static var _detail_cache: Dictionary = {}
 
@@ -60,6 +62,69 @@ static func _get_armor_shader() -> Shader:
 	if _armor_shader == null:
 		_armor_shader = load(ARMOR_SHADER_PATH) as Shader
 	return _armor_shader
+
+
+static func _get_palette_shader() -> Shader:
+	if _palette_shader == null:
+		_palette_shader = load(PALETTE_SHADER_PATH) as Shader
+	return _palette_shader
+
+
+static func _lin_v4(srgb: Color, emission: float = 0.0) -> Vector4:
+	var l: Color = srgb.srgb_to_linear()
+	return Vector4(l.r, l.g, l.b, emission)
+
+
+static func _make_palette_shader_mat(is_white: bool, is_royal: bool, mount_key: String) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = _get_palette_shader()
+	var arr := PackedVector4Array()
+	arr.resize(18)
+	if is_white:
+		arr[0]  = _lin_v4(Color(0.96, 0.94, 0.89)) # Cloth (ivory white)
+		arr[1]  = _lin_v4(Color(0.90, 0.76, 0.40) if not is_royal else Color(0.94, 0.80, 0.42)) # Armor (gold)
+		arr[2]  = _lin_v4(Color(0.98, 0.84, 0.38)) # Trim (bright gold)
+		arr[3]  = _lin_v4(Color(0.78, 0.56, 0.40)) # Skin
+		arr[4]  = _lin_v4(Color(0.86, 0.88, 0.92)) # Metal (steel)
+		arr[5]  = _lin_v4(Color(0.76, 0.14, 0.12)) # Accent (royal crimson)
+		arr[6]  = _lin_v4(Color(0.92, 0.88, 0.78)) # Banner fallback
+		arr[7]  = _lin_v4(Color(0.56, 0.38, 0.22)) # Wood
+		arr[8]  = _lin_v4(Color(0.96, 0.92, 0.82)) # Ivory tusks
+		arr[9]  = _lin_v4(Color(0.93, 0.90, 0.85) if mount_key == "horse" else Color(0.74, 0.71, 0.66)) # Mount
+		arr[10] = _lin_v4(Color(0.14, 0.11, 0.09)) # Hair
+		arr[11] = _lin_v4(Color(0.48, 0.31, 0.19)) # Leather
+		arr[12] = _lin_v4(Color(0.76, 0.74, 0.70)) # Stone
+		arr[13] = _lin_v4(Color(0.90, 0.12, 0.14), 0.30) # Gem (ruby)
+		arr[14] = _lin_v4(Color(0.96, 0.95, 0.92)) # Sclera
+		arr[15] = _lin_v4(Color(0.14, 0.09, 0.06)) # Iris
+		arr[16] = _lin_v4(Color(0.66, 0.20, 0.22)) # Lip
+		arr[17] = _lin_v4(Color(0.20, 0.16, 0.13)) # Hoof
+		sm.set_shader_parameter("rim_strength", 0.18)
+		sm.set_shader_parameter("rim_color", Color(1.0, 0.96, 0.88))
+	else:
+		# TRUE NEUTRAL BLACK (ZERO blue tint!) with antique gold trim & dark crimson accents
+		arr[0]  = _lin_v4(Color(0.14, 0.14, 0.145)) # Cloth (charcoal black)
+		arr[1]  = _lin_v4(Color(0.23, 0.23, 0.24) if not is_royal else Color(0.28, 0.28, 0.29)) # Armor (blackened iron)
+		arr[2]  = _lin_v4(Color(0.86, 0.70, 0.36)) # Trim (antique gold/bronze)
+		arr[3]  = _lin_v4(Color(0.66, 0.46, 0.32)) # Skin
+		arr[4]  = _lin_v4(Color(0.70, 0.70, 0.72)) # Metal (steel blades)
+		arr[5]  = _lin_v4(Color(0.50, 0.11, 0.11)) # Accent (oxblood crimson)
+		arr[6]  = _lin_v4(Color(0.16, 0.15, 0.14)) # Banner fallback
+		arr[7]  = _lin_v4(Color(0.30, 0.23, 0.18)) # Wood (dark walnut)
+		arr[8]  = _lin_v4(Color(0.90, 0.86, 0.76)) # Ivory tusks
+		arr[9]  = _lin_v4(Color(0.16, 0.16, 0.165) if mount_key == "horse" else Color(0.34, 0.34, 0.35)) # Mount (ebony horse / slate elephant)
+		arr[10] = _lin_v4(Color(0.07, 0.07, 0.075)) # Hair
+		arr[11] = _lin_v4(Color(0.28, 0.22, 0.18)) # Leather
+		arr[12] = _lin_v4(Color(0.28, 0.28, 0.29)) # Stone
+		arr[13] = _lin_v4(Color(0.80, 0.16, 0.14), 0.25) # Gem (dark ruby)
+		arr[14] = _lin_v4(Color(0.96, 0.95, 0.92)) # Sclera
+		arr[15] = _lin_v4(Color(0.08, 0.06, 0.05)) # Iris
+		arr[16] = _lin_v4(Color(0.48, 0.18, 0.18)) # Lip
+		arr[17] = _lin_v4(Color(0.09, 0.09, 0.09)) # Hoof
+		sm.set_shader_parameter("rim_strength", 0.28)
+		sm.set_shader_parameter("rim_color", Color(0.92, 0.92, 0.92))
+	sm.set_shader_parameter("palette", arr)
+	return sm
 
 
 static func _make_armor_shader_mat(
@@ -153,7 +218,20 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 		return _palette_cache[cache_key] as Dictionary
 
 	var pal: Dictionary = {}
+	pal["Mat_Piece"] = _make_palette_shader_mat(is_white, is_royal, mount_key)
 
+	var m_banner := StandardMaterial3D.new()
+	m_banner.albedo_texture = _get_tex("banner_white" if is_white else "banner_black")
+	m_banner.albedo_color = Color(1.0, 1.0, 1.0)
+	m_banner.roughness = 0.74
+	m_banner.metallic = 0.06
+	m_banner.cull_mode = BaseMaterial3D.CULL_DISABLED
+	pal["Mat_Banner"] = m_banner
+
+	_palette_cache[cache_key] = pal
+	return pal
+
+	# Legacy triplanar PBR palette kept below for reference
 	# 1. Battle-worn woven linen & royal brocade tunics / saris / dhotis / caparisons
 	var cloth_tint: Color = Color(0.96, 0.94, 0.89) if is_white else Color(0.11, 0.11, 0.115)
 	if is_royal:

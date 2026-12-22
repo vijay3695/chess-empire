@@ -268,7 +268,10 @@ func _on_resign() -> void:
 
 
 func _on_undo_requested() -> void:
-	if _is_replaying or not _game_active or _is_animating or engine.move_history.is_empty():
+	var is_draw_over: bool = (not _game_active and String(_replay_saved_gameover.get("title", "")) == "DRAW")
+	if _is_replaying or _is_animating or engine.move_history.is_empty():
+		return
+	if not _game_active and not is_draw_over:
 		return
 	_game_session_id += 1
 	_anim_token += 1
@@ -278,8 +281,10 @@ func _on_undo_requested() -> void:
 	_invalidate_ai()
 	_reset_time_scale()
 	_is_ai_thinking = false
+	_game_active = true
+	_replay_saved_gameover.clear()
 	_clear_pending_promotion(true)
-	ui_mgr.hide_state_banner()
+	ui_mgr.hide_all_modals()
 	battlefield.show_hover_square(-1)
 
 	# In PvAI mode, undo 2 plies so it returns to the human player's turn
