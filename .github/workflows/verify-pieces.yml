@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   verify:
@@ -41,9 +42,11 @@ jobs:
         run: |
           FAIL=0
           OUT=""
+          : > /tmp/checks.log
           for s in scripts/piece_material_library.gd scripts/piece_rig.gd scripts/main_controller.gd; do
             echo "Checking $s"
             godot --headless --path . --check-only --script "res://$s" 2>&1 | tee /tmp/check.log
+            { echo "=== $s ==="; cat /tmp/check.log; } >> /tmp/checks.log
             LINE=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:" /tmp/check.log | head -n 15 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
             if [ -n "$LINE" ]; then
               OUT="${OUT}[$s]%0A${LINE}"
@@ -96,7 +99,7 @@ jobs:
                       piece.queue_free()
               quit(1 if errors > 0 else 0)
           EOF
-          godot --headless --path . --script /tmp/verify_rigs.gd 2>&1 | tee /tmp/rigs.log
+          timeout 25 godot --headless --path . --script /tmp/verify_rigs.gd 2>&1 | tee /tmp/rigs.log || true
           MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:|FAIL |RIG " /tmp/rigs.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           if [ -n "$MSG" ]; then
             echo "::notice title=Verify Rigs::$MSG"
@@ -158,7 +161,7 @@ jobs:
               quit(0)
               return true
           EOF
-          godot --headless --path . --script /tmp/verify_main.gd 2>&1 | tee /tmp/main.log
+          timeout 25 godot --headless --path . --script /tmp/verify_main.gd 2>&1 | tee /tmp/main.log || true
           MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:|FAIL |MAIN " /tmp/main.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
           if [ -n "$MSG" ]; then
             echo "::notice title=Verify Main::$MSG"
@@ -166,3 +169,34 @@ jobs:
           if grep -E "SCRIPT ERROR:|Parse Error:|FAIL " /tmp/main.log; then
             exit 1
           fi
+
+      - name: Post Godot diagnostics on failure
+        if: failure() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUM: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "### Godot 4.5.2 Verification Output"
+            echo "<details><summary>import.log</summary>"
+            echo '```'
+            grep -E "ERROR:|SCRIPT ERROR:|Parse Error:|Failed to load|WARNING:.*(glb|piece|palette)" /tmp/import.log | head -n 50 || true
+            echo '```'
+            echo "</details>"
+            echo "<details><summary>checks.log</summary>"
+            echo '```'
+            cat /tmp/checks.log 2>/dev/null | head -n 80 || true
+            echo '```'
+            echo "</details>"
+            echo "<details><summary>rigs.log</summary>"
+            echo '```'
+            cat /tmp/rigs.log 2>/dev/null | head -n 60 || true
+            echo '```'
+            echo "</details>"
+            echo "<details><summary>main.log</summary>"
+            echo '```'
+            cat /tmp/main.log 2>/dev/null | head -n 60 || true
+            echo '```'
+            echo "</details>"
+          } > /tmp/diag.md
+          gh pr comment "$PR_NUM" --body-file /tmp/diag.md || true
