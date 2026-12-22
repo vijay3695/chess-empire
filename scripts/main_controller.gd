@@ -89,6 +89,7 @@ func _ready() -> void:
 	)
 
 	battlefield.set_graphics_quality(ui_mgr.config_graphics)
+	ChessPiece.prewarm_fx(self)
 	_spawn_all_pieces_from_engine()
 	_on_start_game({
 		"vs_ai": ui_mgr.config_vs_ai,
@@ -856,13 +857,11 @@ func _execute_move_sequence(mv: Dictionary, from_ai: bool = false) -> void:
 				victim_node.get_hit_height()
 			)
 			audio_mgr.play_capture_charge_sfx(p_type, attacker_node.piece_color)
-			await get_tree().create_timer(0.14, true, false, true).timeout
-			if session_id != _game_session_id or anim_tok != _anim_token:
-				return
 
 		var clash_cb := func() -> void:
 			audio_mgr.play_parry_clash_sfx()
-			var spark_pos: Vector3 = impact_world - impact_dir * 0.42 + Vector3(0, 1.18, 0)
+			var spark_h: float = 1.38 if p_type == ChessEngine.KNIGHT else 1.18
+			var spark_pos: Vector3 = impact_world - impact_dir * 0.42 + Vector3(0, spark_h, 0)
 			battlefield.spawn_steel_sparks(spark_pos, impact_dir)
 			if _cinematic_mode:
 				camera_rig.add_shake(0.15, 0.16, impact_dir, 36.0)
@@ -871,8 +870,10 @@ func _execute_move_sequence(mv: Dictionary, from_ai: bool = false) -> void:
 		var impact_cb := func() -> void:
 			audio_mgr.play_piece_capture_sfx(p_type)
 			battlefield.spawn_impact_burst(impact_world, false, is_heavy_attacker)
-			battlefield.spawn_blood_splatter(impact_world + Vector3(0, 1.08, 0), impact_dir, is_heavy_attacker)
-			battlefield.spawn_dust_puff(impact_world, is_heavy_attacker)
+			var blood_h: float = 1.24 if p_type == ChessEngine.KNIGHT else 1.08
+			battlefield.spawn_blood_splatter(impact_world + Vector3(0, blood_h, 0), impact_dir, is_heavy_attacker)
+			if p_type != ChessEngine.KNIGHT:
+				battlefield.spawn_dust_puff(impact_world, is_heavy_attacker)
 			if _cinematic_mode:
 				match p_type:
 					ChessEngine.BISHOP:
@@ -880,13 +881,18 @@ func _execute_move_sequence(mv: Dictionary, from_ai: bool = false) -> void:
 					ChessEngine.ROOK:
 						camera_rig.add_shake(0.36, 0.42, impact_dir, 20.0)
 					ChessEngine.KNIGHT:
-						camera_rig.add_shake(0.35, 0.38, impact_dir + Vector3(0, -0.35, 0), 24.0)
+						camera_rig.add_shake(0.34, 0.34, impact_dir + Vector3(0, -0.25, 0), 26.0)
 					_:
 						camera_rig.add_shake(0.30, 0.34, impact_dir, 28.0)
 				_trigger_hitstop(0.055, 0.28, 0.10, 0.55)
 
+		var land_cb := func() -> void:
+			battlefield.spawn_dust_puff(target_world, true)
+			if _cinematic_mode:
+				camera_rig.add_shake(0.18, 0.20, Vector3(0, -1, 0), 24.0)
+
 		if _cinematic_mode:
-			await attacker_node.animate_attack_strike(target_world, victim_node, clash_cb, impact_cb)
+			await attacker_node.animate_attack_strike(target_world, victim_node, clash_cb, impact_cb, land_cb)
 		else:
 			impact_cb.call()
 			victim_node.animate_defeat(impact_dir, is_heavy_attacker)
@@ -1491,13 +1497,11 @@ func _execute_replay_move(mv: Dictionary, session_id: int) -> void:
 			victim_node.get_hit_height()
 		)
 		audio_mgr.play_capture_charge_sfx(p_type, attacker_node.piece_color)
-		await get_tree().create_timer(0.14, true, false, true).timeout
-		if session_id != _game_session_id or anim_tok != _anim_token:
-			return
 
 		var clash_cb := func() -> void:
 			audio_mgr.play_parry_clash_sfx()
-			var spark_pos: Vector3 = impact_world - impact_dir * 0.42 + Vector3(0, 1.18, 0)
+			var spark_h: float = 1.38 if p_type == ChessEngine.KNIGHT else 1.18
+			var spark_pos: Vector3 = impact_world - impact_dir * 0.42 + Vector3(0, spark_h, 0)
 			battlefield.spawn_steel_sparks(spark_pos, impact_dir)
 			camera_rig.add_shake(0.15, 0.16, impact_dir, 36.0)
 			_trigger_hitstop(0.035, 0.35, 0.0, 1.0)
@@ -1505,12 +1509,18 @@ func _execute_replay_move(mv: Dictionary, session_id: int) -> void:
 		var impact_cb := func() -> void:
 			audio_mgr.play_piece_capture_sfx(p_type)
 			battlefield.spawn_impact_burst(impact_world, false, is_heavy_attacker)
-			battlefield.spawn_blood_splatter(impact_world + Vector3(0, 1.08, 0), impact_dir, is_heavy_attacker)
-			battlefield.spawn_dust_puff(impact_world, is_heavy_attacker)
+			var blood_h: float = 1.24 if p_type == ChessEngine.KNIGHT else 1.08
+			battlefield.spawn_blood_splatter(impact_world + Vector3(0, blood_h, 0), impact_dir, is_heavy_attacker)
+			if p_type != ChessEngine.KNIGHT:
+				battlefield.spawn_dust_puff(impact_world, is_heavy_attacker)
 			camera_rig.add_shake(0.36, 0.40, impact_dir, 22.0)
 			_trigger_hitstop(0.055, 0.28, 0.10, 0.55)
 
-		await attacker_node.animate_attack_strike(target_world, victim_node, clash_cb, impact_cb)
+		var land_cb := func() -> void:
+			battlefield.spawn_dust_puff(target_world, true)
+			camera_rig.add_shake(0.18, 0.20, Vector3(0, -1, 0), 24.0)
+
+		await attacker_node.animate_attack_strike(target_world, victim_node, clash_cb, impact_cb, land_cb)
 		if session_id != _game_session_id or anim_tok != _anim_token:
 			return
 	elif attacker_node != null:
