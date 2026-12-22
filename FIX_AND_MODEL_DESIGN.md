@@ -11,8 +11,8 @@ Live URL: `https://vijay3695.github.io/chess-empire/` (deployed from `main` via 
 | Symptom | Real cause | Fix in one line |
 |---|---|---|
 | **Game gets "stuck" on a kill / capture** | Not one deadlock. The WebGL2 build runs at ~12 FPS idle and **< 1 FPS during a capture**. Every piece is 63–118 separate meshes, 32 pieces × 4-split shadow map ≈ **15,000+ draw calls/frame**, and every capture spawns brand-new particle systems + materials that compile new WebGL shaders mid-animation. Frame time blows past the tween deadlines (`2100 ms`) and the controller's `6 s` safety timeout, so the kill animation appears frozen in slow motion while it "recovers". | Cut draw calls ~10× (merge models), pool FX + pre-warm at boot, shorten/harden the kill timeline, lower the safety timeout. |
-| **Models don't look like humans** | The models *are* humanoid, but at the default camera each piece is only ~80 px tall (a head ≈ 7 px, an eye < 1 px). White pieces are rotated **away** from the white player (`rotation.y = PI`), so you see capes/backs; helmets + shields hide faces and torsos; the Obsidian palette is near-black. | Face own army toward the viewer (or 3/4), zoom camera in, open up helmets/shields, use colour-blocked proportions and a bigger stylized face. |
-| **Black (Obsidian) pieces are barely visible** | Palette is dark-on-dark: black cloth `(0.14, 0.14, 0.17)`, black horse `(0.15, 0.14, 0.18)`, dark armor `(0.28, 0.30, 0.38)` with a dark obsidian texture, ambient light only `0.20`, and the dark squares are `(0.08, 0.08, 0.11)`. | Brighten the Obsidian palette (steel-blue + bronze + indigo cloth), raise ambient/rim light, lift dark tile albedo, add a subtle team-colour underglow ring. |
+| **Models look like blobs, not humans or animals** | The pieces are built as "prop / chess-piece base + a small torso stuck on top": king and queen have floor-length cones instead of legs, the rook is a round tub with a torso poking out, the knight's horse has a giant chest disc, the bishop's elephant has a flat gold face mask, and oversized pauldrons/shields/helmets dominate the silhouette. There is no complete human body and no real animal anatomy in the geometry. | Rebuild or replace the models with complete human figures, readable horse and elephant anatomy, a real open chariot, and body-scaled gear. See Part 3. |
+| **Black (Obsidian) pieces are barely visible** | Palette is dark-on-dark: black cloth `(0.14, 0.14, 0.17)`, black horse `(0.15, 0.14, 0.18)`, dark armor `(0.28, 0.30, 0.38)` with a dark obsidian texture, ambient light only `0.20`, and the dark squares are `(0.08, 0.08, 0.11)`. | Brighten the Obsidian palette (steel-blue + bronze + indigo cloth), raise ambient/rim light, lift dark tile albedo, add a subtle team-colour underglow ring. See Part 4. |
 
 Everything below is written against the current file layout:
 
@@ -208,63 +208,89 @@ Preserve the rig node names (the code binds them by name, see the list in Part 3
 
 ---
 
-## 3. Model design: how to make the pieces look like humans
+## 3. Model design: why the pieces look like blobs (not humans or animals)
 
-### 3.1 Why they currently don't read as people
+Close-up renders of the six current pieces (front 3/4 view, white and black) show the real problem: **the geometry is a chess-piece/prop hybrid with a torso stuck on top, not a human or animal figure.** This has nothing to do with camera distance, facing direction, or head scale — the body itself is missing or buried.
 
-1. **They face away from their owner.** `piece_rig.gd::setup()` (line 64):
-   `rotation.y = PI if piece_color == WHITE else 0.0`.
-   The models' front is `+Z` (eyes at `z=+0.088`, chest gems at `z≈+0.15`). The white player's camera sits at `+Z` looking north, so **white pieces show their backs** (royal capes, back of helmets) to the player. The black army faces the camera, but it is too dark to read (Part 4).
-2. **Too small on screen.** Tactical camera: `default_distance = 20.2`, `default_pitch_deg = -46.0`, `fov = 46` (`camera_rig.gd:15–16, 66`). At 1280×720 the visible height at the focus plane is `2 × 20.2 × tan(23°) ≈ 17.1 m` → **~42 px per metre**. A 2.3 m king is ~97 px, a 0.19 m head is **~8 px**, and the 0.02 m eyes are **< 1 px**. The detailed faces, gem rims and rivets are invisible at the default zoom; only colour blocks and silhouette remain.
-3. **Helmets, shields and capes hide the human shape.** Most pawns hold a 0.62 m round shield in front of the torso; the king/queen have long capes behind; the helmet cheek guards + dome cover most of the head. From behind you see only cape + helmet; from the front at 8 px/head you see a blob.
-4. **Colour noise and low contrast.** Triplanar textures at ~3 texel/m add high-frequency noise that disappears into grey at distance, while faces/cloth share similar values. The black army is dark-on-dark.
-5. **Tiny head-to-body ratio for stylization.** Realistic 1:7.5 head ratio is unreadable at board scale; stylized tabletop miniatures use **1:4.5–1:5.5** (bigger head, shorter legs) and exaggerated weapons/shoulders.
+### 3.1 What each piece is built from today, and why it reads as a blob
 
-### 3.2 Redesign rules that make them read as humans at gameplay distance
+| Piece | Current construction (from the GLB hierarchy and close-up renders) | Why it reads as a blob |
+|---|---|---|
+| **Pawn** | Torso + conical helmet + 0.62 m round shield + spear; tunic and boots | The closest to human, but oversized round pauldrons and the large shield cover the torso; head sits straight on the gorget with no neck; the helmet spike/guard hides the face. |
+| **Knight** | Horse assembled from rounded ellipsoids/cylinders: body, upright neck tube, head, 4 straight stick legs, tail, a giant gold chest disc, saddle cloth — plus a small rider torso | The ~0.6 m gold chest disc reads as a second head / blob; the horse has no muzzle, jaw, ears, mane crest, knee/hock joints or shaped hooves; the rider is a tiny torso with no visible legs, merged into the horse's back. From the game camera horse + rider are one lump. |
+| **Bishop** | Large grey ellipsoid body, flat gold face-mask plate over the forehead, small white stub tusks, trunk cylinder, 4 thick peg legs, dark box howdah, small rider torso on top | No skull/brow or ear silhouette (the flat gold mask replaces the face); tusks are stubby white blobs; legs are featureless pegs; the howdah is a dark box hiding the rider; the rider is tiny and cut off above the box. |
+| **Rook** | A round tub ("ChariotParapet", 9 small pillars, lion-relief disc, wheels) with a soldier torso sticking out of the top and a banner | The "chariot" is a cauldron/basket on wheels — there is no chassis, front, draft pole or open car; the wheels overlap the tub; the driver's legs are inside the barrel; from above it is a gold bowl with a head. |
+| **Queen** | Floor-length chess-pawn cone (`BattleTunic` 0.68×0.89×0.58 + `QueenPeplum` + `SariGoldHem`), human torso on top, round shield, sword, cape, crown | Literally a chess pawn base with a torso on top: hips, legs and feet are hidden inside the cone; the lower half of the piece is a white/gold cone blob. |
+| **King** | Same floor-length bell robe (`BattleTunic` 0.72×0.9×0.58 + `KingCoatHem` + long `RoyalCape`), torso, tall crown, sword; only tiny boots peek out | Same as the queen: the lower half is a robe cone with no legs; crown + pauldrons + cape + robe merge into one tall gold/white mass. |
 
-- **Face the player.** Either
-  - (recommended) at rest make each army face its own player: White `rotation.y = 0` (toward `+Z`, the white camera) and Black `rotation.y = PI` when viewed from Black's side — note the board camera flips for Black (`camera_rig.gd::flip_side_view`), so "own player" = `+Z` in local side space; or
-  - 3/4 stance: rotate rest facing ±30° toward the camera so you see the face and chest, not a flat front.
-  Combat/attack/move animations already call `face_world_point()` / `_shortest_yaw_target()` and then `reset_facing()`; update `reset_facing()` (lines 521–527) and `setup()` (line 64) together. If you keep POV mode, keep `base_fwd` in `camera_rig.gd:390–395` pointing toward the enemy so the POV camera frames the hero's face + battlefield.
-- **Bring the camera in.** `default_distance = 20.2 → 18.2–18.8`, `default_pitch_deg = -46 → -43`, `camera.fov = 46 → 42`, focus slightly toward the player's side (`_target_focus.z = +0.4` for white). That lifts the piece scale by ~25–30%; a head becomes ~12–14 px, enough for a bold face. `min_distance` can stay `6.2`.
-- **Open up the silhouette.**
-  - Helmet: remove or shorten cheek guards; move the helm up/back so the whole face (skin oval + eyes + brows + moustache/beard) is visible. Keep the crest/finial for height.
-  - Shields: hold them on the left side at ~35–50° out from the torso (`ShieldPivot` rotation.y ≈ `-0.7` to `-0.9`) and reduce diameter by ~15%, so the chest gem, tunic and legs stay visible.
-  - Capes: shorten royal capes/queen sari so they are behind the shoulders (not wider than the hips); they should frame the figure, not replace it.
-  - Arms: keep forearms/hands in **skin** (currently `Mat_Skin` exists but bracers/pauldrons cover up to the wrist) and position the right arm holding the weapon out to the side so the body outline is human, not a rectangle.
-  - Add readable legs: tunic hem at mid-thigh, visible shins/greaves with skin knees, slightly wider stance.
-- **Stylize proportions (tabletop miniature style).**
-  - Head: enlarge `HeadPivot` + `HeadSculpt` by `1.25–1.35×` (and neck), so head ≈ 1/5 of total height.
-  - Hands: 1.3× bigger; shoulders slightly narrower (pauldron radius −10%); weapon and shield 1.1–1.2× bigger for silhouette.
-  - Boots/feet: visible, 1.2× wider.
-- **Bold, simple face (paint, not micro-geometry).** At 12–14 px a face needs only 5 strong marks: skin-toned head oval, two dark brows, two dark eyes (single dot/oval each, not 3 layered spheres + kohl), a nose, a moustache/beard for warriors, red lips/bindi for the queen. Use flat/unshaded or low-roughness face-following patches slightly proud of the head (z offset `+0.005`), at **2× the current sizes**: eyes `0.04 s × 0.022 s`, brows `0.055 s × 0.014 s`, mouth `0.045 s × 0.014 s`. Keep them as vertex-coloured triangles in the merged mesh (no extra draw calls). Ensure the face oval is clearly lighter than the helmet/armour.
-  - Per-rank face style: pawn/rook/king = moustache + beard; knight/bishop riders = beard/helmet visible; queen = gold tilak/bindi + red lips.
-- **Colour-block each rank** so the eye reads body parts from top to bottom:
-  - White (Ivory): bright ivory tunic, gold breastplate/crown trim, warm skin, crimson sash/accents, ruby gems.
-  - Black (Obsidian): deep indigo cloth, blue-steel armor, bright bronze-gold trim, warm brown skin (not dark grey), sapphire gems. See Part 4 for exact values.
-- **Reduce triangle count while merging.** 8.8k–15.9k triangles per piece is far more than needed at board scale. During the Python merge you can decimate hidden/small parts (rivets, helmet interior, high-segment spheres/cylinders) — target **3k–5k tris** per piece; total for 32 pieces ≤ ~150k tris. That also helps WebGL vertex load.
+**Common geometry causes:**
+1. **No complete human body.** There is no readable chain of head → neck → shoulders → ribcage → waist → hips → thighs → knees → shins → boots. King and queen have cones instead of legs; the rook driver has no legs; riders' legs are buried in the mount. Only head + shoulders + pauldrons stick out.
+2. **The largest volumes are non-human.** Barrel/tub, cones, elephant face mask, horse chest disc, oversized pauldrons and floor capes dominate the silhouette. The human part is only ~15–25% of the visible mass.
+3. **Props are oversized and in front of the body.** A 0.62 m shield on a 1.72 m soldier, cheek-plated helmet + gorget swallowing the face, horse chest disc larger than a torso, elephant mask wider than its skull. These read as round lumps.
+4. **Limbs and animals are undifferentiated primitives.** Arms and legs are stacked cylinders/cones without joints or taper; horse and elephant lack anatomical landmarks (muzzle/jaw/mane; skull/brow/fan ears/tusked trunk; knees/hocks/hooves).
+5. **Noisy procedural PBR textures on tiny curved parts** (hammered gold, brocade) dissolve into sparkly mush at board scale.
 
-### 3.3 How to author the new models
+### 3.2 The redesign: rebuild the models so they read as humans and animals
 
-Two viable routes (the first matches the current codebase):
+**Goal:** every piece must be identifiable as a specific complete human figure, or human + animal, from its geometry alone — before any texture or lighting.
 
-**Route A — edit the generated GLBs with a Python pipeline (recommended here).**
-The current GLBs are procedurally generated low-poly assemblies with named nodes; the same generator can produce better ones. If the generator script is not available, write a converter that:
-1. Parses each `assets/models/<type>.glb` JSON + BIN chunk (struct/JSON in Python; no Blender needed).
-2. Adjusts geometry per the redesign rules (scale head, move/rotate shield, shrink cape mesh extents, enlarge eyes/brows in the detail pass, open helmet by removing/cheek scaling).
-3. Bakes details (eyes/brows/lips/tilak/rivets) as triangles into the `HeadPivot`/`ShieldPivot` merged mesh using the same local coordinates as `_attach_warrior_face_details()` (`piece_rig.gd:280–401`) with material IDs 14–20.
-4. Merges per rigid group and writes `COLOR_0` (material ID/emission) + `TEXCOORD_1` (metal/rough) + `Mat_Piece` (and `Mat_Banner` for the rook banner).
-5. Writes back in place (`assets/models/*.glb`) so existing `.import` files/UIDs stay valid; keep the converter in `tools/` for reproducibility.
-6. Update `piece_material_library.gd` to build the palette uniforms + the single palette `ShaderMaterial`; add `assets/shaders/palette.gdshader`.
+**A. Human figure (pawn, rook driver, knight rider, bishop mahout, king, queen)**
+- Construct a complete body first, then dress it. Realistic-to-stylized tabletop proportions (~6.5–7 heads tall):
+  - Head 0.22–0.25 m tall (including helmet), connected by a visible neck.
+  - Shoulder span ~0.44–0.48 m; chest wider than waist; hips slightly wider than waist.
+  - Upper arm ~0.30 m + forearm ~0.26 m + hand ~0.11 m, with elbow bend.
+  - Thigh ~0.42 m + shin ~0.42 m + boot/foot ~0.24 m, with a visible knee break.
+- **Legs must be visible on the lower half** of every piece: king and queen wear knee-length coats/tassets with greaves and boots underneath — the floor-length cone/robe is removed. The rook driver stands inside an open car so legs are visible above hip height.
+- **Shoulders:** fitted pauldrons that add only ~3–5 cm beyond the shoulder joint; no sphere pauldrons.
+- **Head:** helmet as a cap/crest that leaves the face oval visible (cheek guards shortened or removed); face with simple dark brows, eyes, nose line and moustache/beard on a clean skin oval at normal human scale.
+- **Gear scaled to the body:** shield diameter 0.40–0.45 m held on the left forearm; spear ~2.0–2.2 m held vertically in the right hand; sword blade 0.7–0.85 m; one prop per hand; nothing bulky in front of the chest.
 
-**Route B — model in Blender and export GLB.**
-Rules for any Blender-authored replacement:
-- Origin at the centre of the feet on the ground plane (`y = 0` in Godot), front facing **+Z**, height 1.7 m (pawn) to 2.3 m (king), real-world scale applied (`Ctrl+A` → Apply Scale).
-- The exported hierarchy must contain the rig node names in 3.4; put static body meshes as children of `BodyRoot`; parent each animated part's geometry under its pivot with the pivot at the joint.
-- 1 material slot maximum per mesh (use vertex colours or a tiny palette atlas); ≤ 5k triangles; no shape keys, no IK constraints, no physics; limit to 1 armature only if you also write a new animation driver (current code uses rigid node transforms, not skinning).
-- Export: glTF Binary (`.glb`), `+Y up`, apply modifiers, include only selected hierarchy, no cameras/lights.
+**B. Knight's horse (actual horse anatomy)**
+- Body: barrel (≈0.95 m long, 0.45 m deep) + rounded hindquarters + chest, on 4 legs.
+- Neck: arched, tapering from the shoulders to the head; a mane crest along the top.
+- Head: wedge shape clearly longer than tall, with a muzzle, nostril, jaw/cheek, two upright ears and a forelock; carried forward-down at ~45° (not a vertical tube).
+- Legs: 4 jointed legs — upper segment, knee (front) / hock (hind), cannon, fetlock, hoof; front legs straight, hind legs angled at the hock; clearly separated.
+- Tail from the dock, hanging behind the hindquarters.
+- Caparison/saddle cloth as thin panels following the body; breast strap medallion ≤ 0.18 m (replace the giant gold disc).
+- Rider sits in a saddle with visible thighs/calves astride and stirrups; the rider's torso + head rises ~0.95–1.05 m above the horse's back.
 
-### 3.4 Rig node names that must be preserved (bound in `piece_rig.gd`)
+**C. Bishop's elephant (actual elephant anatomy)**
+- Body: large barrel with high shoulders and a sloping back to the hindquarters; belly line defined.
+- Head: domed skull with brow; two large fan-shaped ears (thin plates slightly curled at the top) on both sides; small eyes; tapered trunk hanging in an S-curve; two curved ivory tusks (0.6–0.8 m, oval section) emerging from the jaw.
+- Legs: 4 thick pillar legs with visible knees and rounded feet with toenails.
+- Remove the flat gold face mask; use a small forehead ornament/headplate (≤ 0.3 m) with a gem.
+- Howdah: open four-post seat or low railing on the elephant's back so the mahout's torso, arms and head are clearly visible; howdah smaller than the elephant's back.
+
+**D. Rook's chariot (a real vehicle)**
+- Open two-wheeled war chariot: floor (~1.1 m wide × 0.8 m deep), front panel, low side panels rising only to hip height (~0.5–0.55 m), open at the back; axle underneath; two large spoked wheels (diameter 0.9–1.0 m, 12–16 spokes) mounted **outside** the car; draft pole + yoke extending forward.
+- Driver stands inside the car with full torso, head, arms and visible legs/feet above the panels, holding reins and a spear; banner pole mounted on the rear corner.
+
+**E. Queen and King**
+- Same complete human body as the foot soldiers, not a cone base.
+- Queen: fitted armored bodice, knee-length battle skirt with greaves and boots visible, short shoulder cloak that ends above the hips, crown, sword and small shield.
+- King: royal cuirass, layered tassets to mid-thigh, greaves and boots, hip-length mantle (not floor-length), tall crown, broadsword.
+- Rank identity comes from headgear, colors, weapons and back props — not from replacing the lower body with a chess-piece cone.
+
+### 3.3 How to get there — two practical routes
+
+**Route A — replace the procedural models with real low-poly CC0 models (recommended, fastest way to look like humans/animals).**
+1. Sources (all CC0): Quaternius (modular low-poly humans, animals), Kenney (Mini Characters, animal kits), KayKit (Adventurers, medieval props), Poly Pizza (filter CC0: "knight", "soldier", "horse", "elephant", "chariot"). Godot itself ships no character or animal assets — see Part 5.
+2. Pick low-poly static/rigid-friendly meshes (≤ 2.5k tris per body part): a humanoid, a horse, an elephant, and either a simple cart/chariot or build the chariot from ~15 clean boxes/cylinders. Avoid high-poly or skinned Mixamo-style characters (too heavy ×32 on WebGL2, licence issues).
+3. Assemble each piece under the existing rig pivots (see §3.4): body/legs under `BodyRoot` (or `LeftLeg`/`RightLeg`), head+helmet under `HeadPivot`, arms under `LeftArm`/`RightArm`, shield under `ShieldPivot`, weapon under `WeaponNode`, horse/elephant body under `MountPivot`, animal head under `MountHead`, trunk under `TrunkPivot`, legs under `MountLeg_FL/FR/BL/BR`, chariot wheels under `Wheel_L/R`, banner under `BannerCloth`, crown under `CrownNode`.
+4. Normalize each piece: origin between the feet at y = 0, front facing +Z, heights matching `get_hit_height()` in `piece_rig.gd` (pawn 1.72, queen 1.98, knight 2.15, bishop 2.25, king 2.30, rook 2.35); apply all transforms.
+5. Recolor per side using the palette from Part 4, then merge per rigid group to 1 draw call per group (Part 2) so the web build stays fast.
+6. Save the six results as `assets/models/{pawn,knight,bishop,rook,queen,king}.glb` and keep `LICENSE.txt` files for the source packs.
+
+**Route B — rebuild the existing procedural GLB generator.**
+Keep the current rig/node names and rewrite geometry per piece using the specs in §3.2:
+1. Write a reusable `build_human()` that returns rigid parts with proper joint positions: pelvis + torso under `BodyRoot`, head + helmet under `HeadPivot`, upper arm + forearm + hand under `LeftArm`/`RightArm`, thigh + shin + boot under `LeftLeg`/`RightLeg`. Use tapered cylinders/rounded boxes, not spheres.
+2. Reuse it for pawn, king, queen, rook driver, knight rider and bishop mahout.
+3. Rebuild the horse (body + neck + mane + tail in `MountPivot`; wedge head + ears + muzzle in `MountHead`; jointed legs in `MountLeg_*`) and the elephant (body + tail in `MountPivot`; domed head + fan ears in `MountHead`; curved trunk in `TrunkPivot`; pillar legs in `MountLeg_*`; tusks on the head).
+4. Rebuild the rook as an open rectangular chariot with outside spoked wheels, draft pole, rear banner pole, and a standing driver.
+5. Remove: the queen/king cones and floor robes, the rook tub, the elephant face mask and dark box howdah, the horse chest disc, the oversized 0.62 m shield, and the spherical pauldrons.
+6. Export the six GLBs, then run the merge step from Part 2.
+
+### 3.4 Rig node names to preserve (bound in `piece_rig.gd`)
 
 `BodyRoot`, `HeadPivot`, `HeadSculpt` (AABB only — can be baked/removed if you hard-code face scale), `CrownNode`, `RightArm`, `LeftArm`, `LeftLeg`, `RightLeg`, `WeaponNode`, `MountPivot`, `MountHead`, `TrunkPivot`, `BannerCloth`, `ShieldPivot`, `ShieldBody` (AABB only), `Wheel_L`, `Wheel_R`, `MountLeg_FL`, `MountLeg_FR`, `MountLeg_BL`, `MountLeg_BR`, `WhiteOnly*`, `BlackOnly*`, plus mesh names `ElephantCaparison`, `HorseCaparison` (assigned but unused).
 Animation semantics to preserve when moving pivots: `_body_base_y` is `BodyRoot.position.y`; arm base rotations are captured at build; legs rotate around their pivot; `MountPivot`/`MountHead`/`TrunkPivot`/`WeaponNode`/`CrownNode` rotations are tweened in attack/defeat/checkmate; `Wheel_L/R` rotate around X.
@@ -288,7 +314,7 @@ Animation semantics to preserve when moving pivots: `_body_base_y` is `BodyRoot.
 | Fog | density `0.0082`, light `(0.08, 0.07, 0.11)` | lines 105–108 | Adds dark haze over the far (black) army. |
 | Gem | sapphire `(0.14, 0.50, 0.96)`, emission `0.85` | lines 366–376 | The only bright part — appears as stray blue dots (visible in the live screenshot). |
 
-Live evidence: the screenshot of the deployed build shows the Obsidian pieces as near-black silhouettes with only blue chest-gem dots and a faint blue rim; the white pieces at the bottom show brown shields / white capes but are viewed from behind.
+Live evidence: the screenshot of the deployed build shows the Obsidian pieces as near-black silhouettes with only blue chest-gem dots and a faint blue rim.
 
 ### 4.2 Exact fixes
 
@@ -316,7 +342,7 @@ Rule of thumb: **no Obsidian albedo below ~0.25 luminance** except hair/outlines
 **B. Lighting and environment (`battlefield_builder.gd::_setup_lighting_and_env`, lines 86–136):**
 - `ambient_light_color = Color(0.50, 0.54, 0.68)` (less saturated blue) and `ambient_light_energy = 0.38` (was 0.20); Low quality `0.30`, Medium `0.36`, High `0.40`.
 - `tonemap_exposure = 0.98` (was 0.90).
-- Sun: `light_energy = 1.00–1.08`, shift rotation slightly to `(-42, 30, 0)` so the camera-facing sides of front-row pieces catch key light; keep shadows on Medium/High.
+- Sun: `light_energy = 1.00–1.08`, shift rotation slightly to `(-42, 30, 0)` so front-row pieces catch key light; keep shadows on Medium/High.
 - Rim light: `light_energy = 0.58` (was 0.42), color `(0.62, 0.78, 1.0)`, aimed from the camera side/opposite the sun as a cool fill. This draws a crisp outline on Obsidian armor.
 - Optional third light: a soft warm `DirectionalLight3D` or `OmniLight3D` from the player's side (no shadows, energy 0.25) to lift the shadowed faces.
 - Fog: disable on Medium/High for gameplay clarity or reduce density `0.0082 → 0.0040` and lighten fog color `(0.15, 0.14, 0.20)`.
@@ -339,36 +365,31 @@ Rule of thumb: **no Obsidian albedo below ~0.25 luminance** except hair/outlines
 
 ## 5. "Why can't you use assets from Godot?" — what Godot actually provides
 
-**Godot Engine does not ship any 3D human, soldier, or chess-piece models.** Out of the box it only includes:
+**Godot Engine does not ship any 3D human, soldier, animal, or chess-piece models.** Out of the box it only includes:
 - Primitive meshes: `BoxMesh`, `CapsuleMesh`, `SphereMesh`, `CylinderMesh`, `PrismMesh`, `TorusMesh`, `QuadMesh`, `PlaneMesh`, `TextMesh`/`Label3D`.
 - Its default icon/logo, default theme, and a few fonts.
-- No character library, no rigged humanoids, no animation library for humans.
+- No character library, no rigged humanoids, no animal models, no human animation library.
 
-The **Godot Asset Library** (`https://godotengine.org/asset-library/asset`) and the editor's AssetLib tab are community-uploaded assets, not bundled with the engine. 3D character packs there are limited and each comes with its own licence; most well-known free humanoid packs are actually hosted elsewhere:
+The **Godot Asset Library** (`https://godotengine.org/asset-library/asset`) and the editor's AssetLib tab are community-uploaded assets, not bundled with the engine. 3D character/animal packs there are limited and each comes with its own licence; most well-known free humanoid/animal packs are hosted elsewhere:
 
 | Source | Licence | Good for |
 |---|---|---|
-| **Kenney** (kenney.nl) | CC0 | Blocky/toy "Mini Characters", castle/prop kits — very cheap to render, easy to recolour; stylized low-poly look. |
-| **Quaternius** (quaternius.com) | CC0 | Low-poly medieval/fantasy characters and modular humans (GLB/FBX). |
+| **Kenney** (kenney.nl) | CC0 | Stylized low-poly characters, animal kits, props — very cheap to render. |
+| **Quaternius** (quaternius.com) | CC0 | Low-poly medieval/fantasy humans, modular characters, animals (GLB/FBX). |
 | **KayKit** (kaylousberg.itch.io / GitHub) | CC0 | Adventurers, skeletons, medieval props — consistent stylized low-poly. |
-| **Poly Pizza** (poly.pizza) | CC0/CC-BY per model | Searchable low-poly GLB library. |
+| **Poly Pizza** (poly.pizza) | CC0/CC-BY per model | Searchable low-poly GLB library (search "horse", "elephant", "chariot"). |
 | **OpenGameArt** (opengameart.org) | varies (filter CC0) | 2D/3D odds and ends. |
-| **Godot Asset Library** | varies per asset | Godot-native addons; check 3D model section. |
+| **Godot Asset Library** | varies per asset | Godot-native addons; 3D model section is thin. |
 | **Mixamo / Adobe** | Adobe terms, not CC0 | Rigged humans + animations, but redistribution in a repo is restricted — avoid for a public repo. |
 | **Sketchfab** | filter CC0/CC-BY; many are overly detailed | High-poly models are **too heavy** for this WebGL2 build. |
 
-**Why I would not just drop an external character pack in right now:**
-1. **Rig coupling.** `piece_rig.gd` binds exact node names (`HeadPivot`, `RightArm`, `MountPivot`, `MountLeg_FL`, `Wheel_L`, `BannerCloth`, `CrownNode`, etc.) and drives rigid node transforms for every animation. A downloaded character has a different skeleton (often a skinned `Skeleton3D` with Mixamo-style bones), so it needs either an adapter/retarget layer or renaming + pivot placement — otherwise all animations silently break.
-2. **Performance budget.** A typical free rigged character is 8k–30k triangles plus a skinned mesh with 1–3 textures. Instanced 32 times that re-creates (or worsens) the draw-call/fill-rate problem we are trying to fix; rigid, merged, vertex-coloured pieces fit the WebGL2 target far better.
-3. **Chess-specific silhouettes.** A generic soldier doesn't tell pawn/knight/bishop/rook/queen/king apart; the current set already has rank-specific mounts (horse, elephant, chariot, banner, crown) that random human assets would not match without kitbashing.
-4. **Licensing/attribution.** Anything added to the repo must be CC0 or CC-BY with a committed attribution file — I shouldn't pull random assets from the web into your repo without verifying that.
+**Why I did not just drop an external model in earlier:**
+1. **The current models are custom-generated GLBs whose node names the rig code binds** (`HeadPivot`, `RightArm`, `MountPivot`, `MountLeg_FL`, `Wheel_L`, `BannerCloth`, `CrownNode` …). A downloaded character has different bones/node names, so it needs an adapter/renaming pass — otherwise every animation silently breaks.
+2. **Performance budget.** A typical free character is 8k–30k triangles with a skeleton and 1–3 textures; ×32 pieces on single-threaded WebGL2 it would recreate or worsen the draw-call problem unless merged/reduced first.
+3. **Chess-rank silhouettes.** A generic soldier doesn't identify pawn/knight/bishop/rook/queen/king; mounts (horse, elephant), chariot, banner and crowns must be assembled around the human base.
+4. **Licensing.** Anything added to the repo should be CC0/CC-BY with a committed licence/attribution file.
 
-**So can we use external assets? Yes — if you want to.** Recommended path if you'd rather replace the models than tweak the current ones:
-1. Pick a CC0 low-poly pack (e.g., Kenney "Mini Characters" or Quaternius "Ultimate Modular Men"), download the GLB/FBX files, add them under `assets/models/<source>/` with a `LICENSE.txt`.
-2. Add a small **rig adapter** in `piece_rig.gd`: map the imported character's bones/nodes to the names in §3.4 (or write a new animation driver using the pack's skeleton + `AnimationPlayer`), normalize scale to 1.7–2.3 m, origin at feet, facing +Z.
-3. Recolour per side with the palette shader (swap/bake vertex colours) and add rank gear (helmet/crown/shield/spear/horse/elephant/chariot) as separate rigid child meshes under the existing pivot names.
-4. Run the same merge pipeline on the final combined piece so the end result is still 1 draw call per rigid group and < 5k tris.
-5. Keep the 6 output GLBs at `assets/models/{pawn,knight,bishop,rook,queen,king}.glb` so the rest of the pipeline (import files, `MODEL_PATHS`, tests) doesn't change.
+**Yes, external CC0 assets can and should be used** — that is Route A in §3.3. The practical steps are: download CC0 GLB models (human base, horse, elephant, chariot/props or build the chariot from primitives) → save under `assets/models/` with licence files → map/rename rigid parts to the rig node names in §3.4 (or add `AnimationPlayer` clips and a new driver) → normalize scale/origin → recolor with the Part 4 palette → merge per rigid group (Part 2) → export as the six `assets/models/{pawn,knight,bishop,rook,queen,king}.glb` files.
 
 ---
 
@@ -380,22 +401,19 @@ The **Godot Asset Library** (`https://godotengine.org/asset-library/asset`) and 
 | **P0** | Pool FX resources, pre-build at boot, reduce particle counts, cap decals at 12 | `battlefield_builder.gd` (`spawn_*`, `_get_*_texture`, `_ready`) | Removes shader-compile hitches during kills |
 | **P0** | Single-timeline `animate_attack_strike`, simplified `animate_defeat`, one idempotent finish path, timeout `6000 → 3500` ms | `piece_rig.gd:832–1186`, `main_controller.gd:31–33, 677–737, 880–887` | Kill never hangs; recovery cheap |
 | **P0** | Shadows 4→2 splits (Low: off/1), max distance 32, MSAA off, default graphics Medium | `battlefield_builder.gd:119–127, 1286–1308`, `project.godot`, `ui_manager.gd:82` | +30–50% FPS |
+| **P1** | Replace/rebuild the piece models: complete human bodies, real horse and elephant anatomy, open chariot, remove cones/tub/giant discs/face mask, body-scaled gear (Part 3: Route A CC0 assets or Route B generator) | `assets/models/*.glb`, new generator or CC0 assets + rig adapter | Pieces read as humans/animals instead of blobs |
 | **P1** | New Obsidian palette, ambient/rim light, tile contrast, optional team underglow | `piece_material_library.gd`, `battlefield_builder.gd:86–159` | Black army clearly visible |
-| **P1** | Face own army toward viewer, camera `distance 18.5 / pitch -43 / fov 42` | `piece_rig.gd:64, 521–527`, `camera_rig.gd:15–16, 66, 390–395` | Humans readable from default view |
-| **P1** | Model redesign: bigger heads/faces, open helmets, shields to the side, shorter capes, visible skin/legs, 3–5k tris | GLB generator/Python, `piece_rig.gd` detail math | Models read as human figures |
 | **P2** | Pool selection/legal-move markers and their materials | `battlefield_builder.gd:554–625` | No first-click hitch |
-| **P2** | Optional: replace with CC0 pack (Kenney/Quaternius/KayKit) + rig adapter | `assets/models/<pack>/`, `piece_rig.gd` | Only if you want a different art style |
 
 ### Verification commands / steps
 - Local headless script checks (keep test scripts **outside** the repo, e.g. `%TEMP%/opencode/test_controller_flow.gd`), run with a Godot 4.x binary:
   `Godot --headless --path . --script <temp>/test_controller_flow.gd` → expect `FAILURES: 0`.
-- After model regeneration, re-import and preview:
-  `Godot --path . --script <temp>/preview.gd` (a small SceneTree script that loads the 6 GLBs in a row and saves a screenshot) — check front, back, and tactical-angle renders for white and black.
+- After model changes, re-import and preview: render each of the six GLBs (white and black) up close from front, side and back, plus a tactical-gameplay screenshot. Judge by silhouette: can you tell it is a human, horse, elephant, chariot, king, queen before reading any HUD text?
 - Live test after push (GitHub Actions workflow runs `godot --headless --import` then exports `Web`):
   1. Hard-reload `https://vijay3695.github.io/chess-empire/`.
   2. Sample FPS idle for 5 s (`requestAnimationFrame` counter in the browser console).
   3. Play 3–4 captures with Cinematic ON and OFF; watch console for safety-timeout warnings; confirm the attacker lands, victim disappears, turn advances, AI replies.
-  4. Screenshot at default view: white army front-facing and readable, Obsidian army clearly distinct from dark tiles.
+  4. Screenshot at default view: white and Obsidian armies both clearly readable.
 
 ---
 
@@ -410,8 +428,7 @@ The **Godot Asset Library** (`https://godotengine.org/asset-library/asset`) and 
 | Defeat / knockdown | `scripts/piece_rig.gd:1108–1186` |
 | Tween await helper | `scripts/piece_rig.gd:460–485` |
 | Runtime face details / rivets | `scripts/piece_rig.gd:272–401` |
-| Facing | `scripts/piece_rig.gd:64` (`setup`), `521–527` (`reset_facing`) |
-| Default camera | `scripts/camera_rig.gd:15–16`, `-46°` pitch; FOV `46` at line 66 |
+| Default camera | `scripts/camera_rig.gd:15–16` (`distance 20.2`, `pitch -46°`); FOV `46` at line 66 |
 | Quality defaults | `scripts/ui_manager.gd:80–82` (`config_cinematic = true`, `config_graphics = 2`) |
 | Lighting/env | `scripts/battlefield_builder.gd:86–136` |
 | Board tiles | `scripts/battlefield_builder.gd:139–230` |
