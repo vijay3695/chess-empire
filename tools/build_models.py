@@ -19,9 +19,9 @@ Design goals:
   UV-mapped tiger banner) + standing charioteer with visible legs.
 - Merged per rigid animation group: 1 draw call per animated part (~300 total
   across all 32 pieces instead of ~2,780!).
-- Vertex attributes for assets/shaders/palette.gdshader:
-    COLOR_0    : (material_id / 31.0, ao_shade, 0.0, 1.0)
-    TEXCOORD_1 : (metallic, roughness)
+- Vertex attributes for built-in StandardMaterial3D (zero custom shader risk on WebGL2):
+    TEXCOORD_0 : ((material_id * 4 + 2) / 128.0, 0.5) on Mat_Piece (real UVs on Mat_Banner)
+    COLOR_0    : (ao_shade, ao_shade, ao_shade, 1.0) grayscale cavity AO
 """
 
 import json
@@ -111,15 +111,18 @@ class MeshBuilder:
         self.use_uv_material = use_uv_material
 
     def _push_tri(self, p0, p1, p2, n0, n1, n2, mat_id, ao0=1.0, ao1=1.0, ao2=1.0, uv0=(0,0), uv1=(0,0), uv2=(0,0)):
-        met, rgh = MAT_PBR[mat_id]
         base = len(self.pos)
-        r_id = mat_id / 31.0
+        pal_u = (mat_id * 4 + 2.0) / 128.0
         for p, n, ao, uv in ((p0, n0, ao0, uv0), (p1, n1, ao1, uv1), (p2, n2, ao2, uv2)):
             self.pos.append(p)
             self.nrm.append(v_norm(n))
-            self.uv0.append(uv)
-            self.uv1.append((met, rgh))
-            self.col.append((r_id, max(0.55, min(1.0, ao)), 0.0, 1.0))
+            if self.use_uv_material:
+                self.uv0.append(uv)
+                self.col.append((1.0, 1.0, 1.0, 1.0))
+            else:
+                ao_c = max(0.58, min(1.0, ao))
+                self.uv0.append((pal_u, 0.5))
+                self.col.append((ao_c, ao_c, ao_c, 1.0))
         self.idx.extend((base, base+1, base+2))
 
     def _add_indexed(self, verts, faces, mat_id, smooth=True, ao_fn=None):
@@ -958,7 +961,7 @@ def write_glb(root_node, filepath):
     meshes = []
     nodes = []
     materials = [
-        {"name": "Mat_Piece", "pbrMetallicRoughness": {"baseColorFactor": [1,1,1,1], "metallicFactor": 0.2, "roughnessFactor": 0.5}},
+        {"name": "Mat_Piece", "doubleSided": True, "pbrMetallicRoughness": {"baseColorFactor": [1,1,1,1], "metallicFactor": 0.2, "roughnessFactor": 0.5}},
         {"name": "Mat_Banner", "doubleSided": True, "pbrMetallicRoughness": {"baseColorFactor": [1,1,1,1], "metallicFactor": 0.05, "roughnessFactor": 0.75}},
     ]
 
@@ -1022,7 +1025,6 @@ def write_glb(root_node, filepath):
                 "POSITION": add_vec_acc(m.pos, 3, with_minmax=True),
                 "NORMAL": add_vec_acc(m.nrm, 3),
                 "TEXCOORD_0": add_vec_acc(m.uv0, 2),
-                "TEXCOORD_1": add_vec_acc(m.uv1, 2),
                 "COLOR_0": add_vec_acc(m.col, 4),
             }
             mat_idx = 1 if m.use_uv_material else 0
@@ -1047,7 +1049,7 @@ def write_glb(root_node, filepath):
     gltf = {
         "asset": {"version": "2.0", "generator": "chess-empire/tools/build_models.py"},
         "scene": 0,
-        "scenes": [{"nodes": [root_id]}],
+        "scenes": [{"name": "Scene", "nodes": [root_id]}],
         "nodes": nodes,
         "meshes": meshes,
         "materials": materials,

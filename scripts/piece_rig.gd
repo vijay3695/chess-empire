@@ -323,13 +323,16 @@ func _bind_and_recolor_recursive(node: Node) -> void:
 			var sc: int = mesh.get_surface_count()
 			for si in range(sc):
 				var orig_mat: Material = mesh.surface_get_material(si)
+				var mname: String = ""
 				if orig_mat != null:
-					var mname: String = orig_mat.resource_name
+					mname = orig_mat.resource_name
 					var dot_idx: int = mname.find(".")
 					if dot_idx > 0:
 						mname = mname.substr(0, dot_idx)
-					if _mat_map.has(mname):
-						mi.set_surface_override_material(si, _mat_map[mname])
+				if _mat_map.has(mname):
+					mi.set_surface_override_material(si, _mat_map[mname])
+				elif mi.name != "BannerCloth" and _mat_map.has("Mat_Piece"):
+					mi.set_surface_override_material(si, _mat_map["Mat_Piece"])
 
 	for child in node.get_children():
 		_bind_and_recolor_recursive(child)

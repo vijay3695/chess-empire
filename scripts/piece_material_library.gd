@@ -2,7 +2,6 @@ class_name PieceMaterialLibrary
 extends RefCounted
 
 const ARMOR_SHADER_PATH := "res://assets/shaders/royal_armor.gdshader"
-const PALETTE_SHADER_PATH := "res://assets/shaders/palette.gdshader"
 
 const TEX_PATHS := {
 	"armor_gold_alb": "res://assets/textures/pieces/armor_hammered_gold.jpg",
@@ -41,7 +40,6 @@ const TEX_PATHS := {
 
 static var _tex_cache: Dictionary = {}
 static var _armor_shader: Shader = null
-static var _palette_shader: Shader = null
 static var _palette_cache: Dictionary = {}
 static var _detail_cache: Dictionary = {}
 
@@ -64,67 +62,94 @@ static func _get_armor_shader() -> Shader:
 	return _armor_shader
 
 
-static func _get_palette_shader() -> Shader:
-	if _palette_shader == null:
-		_palette_shader = load(PALETTE_SHADER_PATH) as Shader
-	return _palette_shader
+static func _make_lut_tex(colors: Array[Color]) -> ImageTexture:
+	var img := Image.create(128, 1, false, Image.FORMAT_RGBA8)
+	for i in range(18):
+		var c: Color = colors[i] if i < colors.size() else Color.WHITE
+		for px in range(4):
+			img.set_pixel(i * 4 + px, 0, c)
+	return ImageTexture.create_from_image(img)
 
 
-static func _lin_v4(srgb: Color, emission: float = 0.0) -> Vector4:
-	var l: Color = srgb.srgb_to_linear()
-	return Vector4(l.r, l.g, l.b, emission)
+static func _make_palette_std_mat(is_white: bool, is_royal: bool, mount_key: String) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	var alb: Array[Color] = []
+	var met_arr: Array[Color] = []
+	var rgh_arr: Array[Color] = []
+	var em_arr: Array[Color] = []
 
-
-static func _make_palette_shader_mat(is_white: bool, is_royal: bool, mount_key: String) -> ShaderMaterial:
-	var sm := ShaderMaterial.new()
-	sm.shader = _get_palette_shader()
-	var arr := PackedVector4Array()
-	arr.resize(18)
 	if is_white:
-		arr[0]  = _lin_v4(Color(0.96, 0.94, 0.89)) # Cloth (ivory white)
-		arr[1]  = _lin_v4(Color(0.90, 0.76, 0.40) if not is_royal else Color(0.94, 0.80, 0.42)) # Armor (gold)
-		arr[2]  = _lin_v4(Color(0.98, 0.84, 0.38)) # Trim (bright gold)
-		arr[3]  = _lin_v4(Color(0.78, 0.56, 0.40)) # Skin
-		arr[4]  = _lin_v4(Color(0.86, 0.88, 0.92)) # Metal (steel)
-		arr[5]  = _lin_v4(Color(0.76, 0.14, 0.12)) # Accent (royal crimson)
-		arr[6]  = _lin_v4(Color(0.92, 0.88, 0.78)) # Banner fallback
-		arr[7]  = _lin_v4(Color(0.56, 0.38, 0.22)) # Wood
-		arr[8]  = _lin_v4(Color(0.96, 0.92, 0.82)) # Ivory tusks
-		arr[9]  = _lin_v4(Color(0.93, 0.90, 0.85) if mount_key == "horse" else Color(0.74, 0.71, 0.66)) # Mount
-		arr[10] = _lin_v4(Color(0.14, 0.11, 0.09)) # Hair
-		arr[11] = _lin_v4(Color(0.48, 0.31, 0.19)) # Leather
-		arr[12] = _lin_v4(Color(0.76, 0.74, 0.70)) # Stone
-		arr[13] = _lin_v4(Color(0.90, 0.12, 0.14), 0.30) # Gem (ruby)
-		arr[14] = _lin_v4(Color(0.96, 0.95, 0.92)) # Sclera
-		arr[15] = _lin_v4(Color(0.14, 0.09, 0.06)) # Iris
-		arr[16] = _lin_v4(Color(0.66, 0.20, 0.22)) # Lip
-		arr[17] = _lin_v4(Color(0.20, 0.16, 0.13)) # Hoof
-		sm.set_shader_parameter("rim_strength", 0.18)
-		sm.set_shader_parameter("rim_color", Color(1.0, 0.96, 0.88))
+		alb = [
+			Color(0.96, 0.94, 0.89), # 0 Cloth (ivory white)
+			Color(0.90, 0.76, 0.40) if not is_royal else Color(0.94, 0.80, 0.42), # 1 Armor (gold)
+			Color(0.98, 0.84, 0.38), # 2 Trim (bright gold)
+			Color(0.78, 0.56, 0.40), # 3 Skin
+			Color(0.86, 0.88, 0.92), # 4 Metal (steel)
+			Color(0.76, 0.14, 0.12), # 5 Accent (royal crimson)
+			Color(0.92, 0.88, 0.78), # 6 Banner fallback
+			Color(0.56, 0.38, 0.22), # 7 Wood
+			Color(0.96, 0.92, 0.82), # 8 Ivory tusks
+			Color(0.93, 0.90, 0.85) if mount_key == "horse" else Color(0.74, 0.71, 0.66), # 9 Mount
+			Color(0.14, 0.11, 0.09), # 10 Hair
+			Color(0.48, 0.31, 0.19), # 11 Leather
+			Color(0.76, 0.74, 0.70), # 12 Stone
+			Color(0.90, 0.12, 0.14), # 13 Gem (ruby)
+			Color(0.96, 0.95, 0.92), # 14 Sclera
+			Color(0.14, 0.09, 0.06), # 15 Iris
+			Color(0.66, 0.20, 0.22), # 16 Lip
+			Color(0.20, 0.16, 0.13), # 17 Hoof
+		]
 	else:
 		# TRUE NEUTRAL BLACK (ZERO blue tint!) with antique gold trim & dark crimson accents
-		arr[0]  = _lin_v4(Color(0.14, 0.14, 0.145)) # Cloth (charcoal black)
-		arr[1]  = _lin_v4(Color(0.23, 0.23, 0.24) if not is_royal else Color(0.28, 0.28, 0.29)) # Armor (blackened iron)
-		arr[2]  = _lin_v4(Color(0.86, 0.70, 0.36)) # Trim (antique gold/bronze)
-		arr[3]  = _lin_v4(Color(0.66, 0.46, 0.32)) # Skin
-		arr[4]  = _lin_v4(Color(0.70, 0.70, 0.72)) # Metal (steel blades)
-		arr[5]  = _lin_v4(Color(0.50, 0.11, 0.11)) # Accent (oxblood crimson)
-		arr[6]  = _lin_v4(Color(0.16, 0.15, 0.14)) # Banner fallback
-		arr[7]  = _lin_v4(Color(0.30, 0.23, 0.18)) # Wood (dark walnut)
-		arr[8]  = _lin_v4(Color(0.90, 0.86, 0.76)) # Ivory tusks
-		arr[9]  = _lin_v4(Color(0.16, 0.16, 0.165) if mount_key == "horse" else Color(0.34, 0.34, 0.35)) # Mount (ebony horse / slate elephant)
-		arr[10] = _lin_v4(Color(0.07, 0.07, 0.075)) # Hair
-		arr[11] = _lin_v4(Color(0.28, 0.22, 0.18)) # Leather
-		arr[12] = _lin_v4(Color(0.28, 0.28, 0.29)) # Stone
-		arr[13] = _lin_v4(Color(0.80, 0.16, 0.14), 0.25) # Gem (dark ruby)
-		arr[14] = _lin_v4(Color(0.96, 0.95, 0.92)) # Sclera
-		arr[15] = _lin_v4(Color(0.08, 0.06, 0.05)) # Iris
-		arr[16] = _lin_v4(Color(0.48, 0.18, 0.18)) # Lip
-		arr[17] = _lin_v4(Color(0.09, 0.09, 0.09)) # Hoof
-		sm.set_shader_parameter("rim_strength", 0.28)
-		sm.set_shader_parameter("rim_color", Color(0.92, 0.92, 0.92))
-	sm.set_shader_parameter("palette", arr)
-	return sm
+		alb = [
+			Color(0.14, 0.14, 0.145), # 0 Cloth (charcoal black)
+			Color(0.23, 0.23, 0.24) if not is_royal else Color(0.28, 0.28, 0.29), # 1 Armor (blackened iron)
+			Color(0.86, 0.70, 0.36), # 2 Trim (antique gold/bronze)
+			Color(0.66, 0.46, 0.32), # 3 Skin
+			Color(0.70, 0.70, 0.72), # 4 Metal (steel blades)
+			Color(0.50, 0.11, 0.11), # 5 Accent (oxblood crimson)
+			Color(0.16, 0.15, 0.14), # 6 Banner fallback
+			Color(0.30, 0.23, 0.18), # 7 Wood (dark walnut)
+			Color(0.90, 0.86, 0.76), # 8 Ivory tusks
+			Color(0.16, 0.16, 0.165) if mount_key == "horse" else Color(0.34, 0.34, 0.35), # 9 Mount
+			Color(0.07, 0.07, 0.075), # 10 Hair
+			Color(0.28, 0.22, 0.18), # 11 Leather
+			Color(0.28, 0.28, 0.29), # 12 Stone
+			Color(0.80, 0.16, 0.14), # 13 Gem (dark ruby)
+			Color(0.96, 0.95, 0.92), # 14 Sclera
+			Color(0.08, 0.06, 0.05), # 15 Iris
+			Color(0.48, 0.18, 0.18), # 16 Lip
+			Color(0.09, 0.09, 0.09), # 17 Hoof
+		]
+
+	# Exact (metallic, roughness) per slot matching tools/build_models.py MAT_PBR
+	var met_vals: Array[float] = [0.02, 0.68, 0.76, 0.00, 0.90, 0.04, 0.04, 0.03, 0.03, 0.05, 0.05, 0.04, 0.00, 0.30, 0.00, 0.00, 0.00, 0.08]
+	var rgh_vals: Array[float] = [0.84, 0.30, 0.24, 0.66, 0.20, 0.74, 0.76, 0.74, 0.30, 0.56, 0.58, 0.66, 0.76, 0.14, 0.18, 0.10, 0.48, 0.42]
+	for i in range(18):
+		met_arr.append(Color(met_vals[i], met_vals[i], met_vals[i], 1.0))
+		rgh_arr.append(Color(rgh_vals[i], rgh_vals[i], rgh_vals[i], 1.0))
+		em_arr.append(alb[i] if i == 13 else Color(0.0, 0.0, 0.0, 1.0))
+
+	mat.albedo_color = Color.WHITE
+	mat.albedo_texture = _make_lut_tex(alb)
+	mat.metallic = 1.0
+	mat.metallic_texture = _make_lut_tex(met_arr)
+	mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.roughness = 1.0
+	mat.roughness_texture = _make_lut_tex(rgh_arr)
+	mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	mat.emission_enabled = true
+	mat.emission = Color.BLACK # EMISSION_OP_ADD: only ruby gem texels (slot 13) emit
+	mat.emission_energy_multiplier = 0.30 if is_white else 0.25
+	mat.emission_texture = _make_lut_tex(em_arr)
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	mat.texture_repeat = false
+	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.rim_enabled = true
+	mat.rim = 0.16 if is_white else 0.28
+	mat.rim_tint = 0.0
+	return mat
 
 
 static func _make_armor_shader_mat(
@@ -218,7 +243,7 @@ static func get_piece_palette(piece_color: int, piece_type: int) -> Dictionary:
 		return _palette_cache[cache_key] as Dictionary
 
 	var pal: Dictionary = {}
-	pal["Mat_Piece"] = _make_palette_shader_mat(is_white, is_royal, mount_key)
+	pal["Mat_Piece"] = _make_palette_std_mat(is_white, is_royal, mount_key)
 
 	var m_banner := StandardMaterial3D.new()
 	m_banner.albedo_texture = _get_tex("banner_white" if is_white else "banner_black")
