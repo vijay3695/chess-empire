@@ -24,24 +24,41 @@ jobs:
           cache: false
 
       - name: Import project
+        id: import
         run: |
           godot --headless --path . --import 2>&1 | tee /tmp/import.log
+          MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|Failed to load|ERROR:" /tmp/import.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          if [ -n "$MSG" ]; then
+            echo "::error title=Godot Import::$MSG"
+          fi
           if grep -E "SCRIPT ERROR:|Parse Error:|Failed to load|ERROR:.*(glb|piece_rig|piece_material|main_controller)" /tmp/import.log; then
             echo "Import reported critical errors"
             exit 1
           fi
 
       - name: Check GDScript syntax
+        if: always()
         run: |
+          FAIL=0
+          OUT=""
           for s in scripts/piece_material_library.gd scripts/piece_rig.gd scripts/main_controller.gd; do
             echo "Checking $s"
             godot --headless --path . --check-only --script "res://$s" 2>&1 | tee /tmp/check.log
+            LINE=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:" /tmp/check.log | head -n 15 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+            if [ -n "$LINE" ]; then
+              OUT="${OUT}[$s]%0A${LINE}"
+            fi
             if grep -E "SCRIPT ERROR:|Parse Error:" /tmp/check.log; then
-              exit 1
+              FAIL=1
             fi
           done
+          if [ -n "$OUT" ]; then
+            echo "::error title=GDScript Check::$OUT"
+          fi
+          exit $FAIL
 
       - name: Verify all 6 GLBs and 12 piece rigs
+        if: always()
         run: |
           cat > /tmp/verify_rigs.gd << 'EOF'
           extends SceneTree
@@ -80,11 +97,16 @@ jobs:
               quit(1 if errors > 0 else 0)
           EOF
           godot --headless --path . --script /tmp/verify_rigs.gd 2>&1 | tee /tmp/rigs.log
+          MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:|FAIL |RIG " /tmp/rigs.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          if [ -n "$MSG" ]; then
+            echo "::notice title=Verify Rigs::$MSG"
+          fi
           if grep -E "SCRIPT ERROR:|Parse Error:|FAIL " /tmp/rigs.log; then
             exit 1
           fi
 
       - name: Verify main.tscn spawns 32 visible pieces
+        if: always()
         run: |
           cat > /tmp/verify_main.gd << 'EOF'
           extends SceneTree
@@ -137,6 +159,10 @@ jobs:
               return true
           EOF
           godot --headless --path . --script /tmp/verify_main.gd 2>&1 | tee /tmp/main.log
+          MSG=$(grep -E "SCRIPT ERROR:|Parse Error:|ERROR:|FAIL |MAIN " /tmp/main.log | head -n 30 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          if [ -n "$MSG" ]; then
+            echo "::notice title=Verify Main::$MSG"
+          fi
           if grep -E "SCRIPT ERROR:|Parse Error:|FAIL " /tmp/main.log; then
             exit 1
           fi
