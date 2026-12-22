@@ -8,6 +8,8 @@ var sfx_volume: float = 0.9
 var _music_player: AudioStreamPlayer
 var _victory_player: AudioStreamPlayer
 var _sfx_pool: Array[AudioStreamPlayer] = []
+var _sfx_serial: Array[int] = []
+var _next_sfx_serial: int = 0
 var _sfx_streams: Dictionary = {}
 var _audio_unlocked: bool = false
 var _music_should_play: bool = true
@@ -31,6 +33,7 @@ func _ready() -> void:
 		p.autoplay = false
 		add_child(p)
 		_sfx_pool.append(p)
+		_sfx_serial.append(0)
 
 	_sfx_streams = {
 		"move_stone": load("res://assets/audio/sfx_move_stone.wav"),
@@ -118,19 +121,28 @@ func play_sfx_scaled(key: String, vol_scale: float = 1.0, pitch_variance: float 
 	var s_lin: float = master_volume * sfx_volume * clampf(vol_scale, 0.0, 1.35)
 	if s_lin <= 0.001:
 		return
-	for p: AudioStreamPlayer in _sfx_pool:
+	for i in range(_sfx_pool.size()):
+		var p: AudioStreamPlayer = _sfx_pool[i]
 		if not p.playing:
+			_next_sfx_serial += 1
+			_sfx_serial[i] = _next_sfx_serial
 			p.stream = stream
 			p.pitch_scale = 1.0 + randf_range(-pitch_variance, pitch_variance)
 			p.volume_db = linear_to_db(s_lin)
 			p.play()
 			return
-	# Fallback overwrite oldest
-	var first: AudioStreamPlayer = _sfx_pool[0]
-	first.stream = stream
-	first.pitch_scale = 1.0 + randf_range(-pitch_variance, pitch_variance)
-	first.volume_db = linear_to_db(s_lin)
-	first.play()
+	# Pool exhausted: overwrite the voice that was started earliest.
+	var oldest_idx: int = 0
+	for i in range(1, _sfx_pool.size()):
+		if _sfx_serial[i] < _sfx_serial[oldest_idx]:
+			oldest_idx = i
+	var oldest: AudioStreamPlayer = _sfx_pool[oldest_idx]
+	_next_sfx_serial += 1
+	_sfx_serial[oldest_idx] = _next_sfx_serial
+	oldest.stream = stream
+	oldest.pitch_scale = 1.0 + randf_range(-pitch_variance, pitch_variance)
+	oldest.volume_db = linear_to_db(s_lin)
+	oldest.play()
 
 
 func play_piece_move_sfx(piece_type: int) -> void:

@@ -103,9 +103,15 @@ func reset() -> void:
 
 func load_fen(fen: String) -> bool:
 	var parts: PackedStringArray = fen.strip_edges().split(" ", false)
-	if parts.size() < 4:
+	if parts.size() < 4 or parts.size() > 6:
 		return false
-	board.fill(EMPTY)
+	if parts[1] != "w" and parts[1] != "b":
+		return false
+
+	# Parse into a temporary board so a malformed FEN never corrupts live state.
+	var new_board: PackedInt32Array = PackedInt32Array()
+	new_board.resize(64)
+	new_board.fill(EMPTY)
 	var ranks: PackedStringArray = parts[0].split("/")
 	if ranks.size() != 8:
 		return false
@@ -117,6 +123,8 @@ func load_fen(fen: String) -> bool:
 		var rank: int = 7 - r_idx
 		var file: int = 0
 		var row_str: String = ranks[r_idx]
+		if row_str.is_empty():
+			return false
 		for ci in range(row_str.length()):
 			var ch: String = row_str.substr(ci, 1)
 			if ch >= "1" and ch <= "8":
@@ -124,34 +132,83 @@ func load_fen(fen: String) -> bool:
 			elif piece_map.has(ch):
 				if file > 7:
 					return false
-				board[rank * 8 + file] = int(piece_map[ch])
+				new_board[rank * 8 + file] = int(piece_map[ch])
 				file += 1
 			else:
+				return false
+			if file > 8:
 				return false
 		if file != 8:
 			return false
 
-	turn = WHITE if parts[1] == "w" else BLACK
-	castling_rights = 0
+	var white_kings: int = 0
+	var black_kings: int = 0
+	for sq in range(64):
+		if new_board[sq] == KING:
+			white_kings += 1
+		elif new_board[sq] == -KING:
+			black_kings += 1
+	if white_kings != 1 or black_kings != 1:
+		return false
+
+	var new_castling: int = 0
 	var cstr: String = parts[2]
-	if cstr.find("K") >= 0:
-		castling_rights |= CASTLE_WK
-	if cstr.find("Q") >= 0:
-		castling_rights |= CASTLE_WQ
-	if cstr.find("k") >= 0:
-		castling_rights |= CASTLE_BK
-	if cstr.find("q") >= 0:
-		castling_rights |= CASTLE_BQ
+	if cstr != "-":
+		if cstr.is_empty():
+			return false
+		for ci in range(cstr.length()):
+			match cstr.substr(ci, 1):
+				"K":
+					if (new_castling & CASTLE_WK) != 0:
+						return false
+					new_castling |= CASTLE_WK
+				"Q":
+					if (new_castling & CASTLE_WQ) != 0:
+						return false
+					new_castling |= CASTLE_WQ
+				"k":
+					if (new_castling & CASTLE_BK) != 0:
+						return false
+					new_castling |= CASTLE_BK
+				"q":
+					if (new_castling & CASTLE_BQ) != 0:
+						return false
+					new_castling |= CASTLE_BQ
+				_:
+					return false
 
-	en_passant_sq = -1
-	if parts[3] != "-" and parts[3].length() == 2:
+	var new_ep: int = -1
+	if parts[3] != "-":
+		if parts[3].length() != 2:
+			return false
 		var ep_f: int = FILE_CHARS.find(parts[3].substr(0, 1))
-		var ep_r: int = int(parts[3].substr(1, 1)) - 1
-		if ep_f >= 0 and ep_f < 8 and ep_r >= 0 and ep_r < 8:
-			en_passant_sq = ep_r * 8 + ep_f
+		var ep_rank_ch: String = parts[3].substr(1, 1)
+		if ep_f < 0 or ep_rank_ch < "1" or ep_rank_ch > "8":
+			return false
+		new_ep = (int(ep_rank_ch) - 1) * 8 + ep_f
 
-	halfmove_clock = int(parts[4]) if parts.size() >= 5 else 0
-	fullmove_number = int(parts[5]) if parts.size() >= 6 else 1
+	var new_halfmove: int = 0
+	var new_fullmove: int = 1
+	if parts.size() >= 5:
+		if not parts[4].is_valid_int():
+			return false
+		new_halfmove = int(parts[4])
+		if new_halfmove < 0:
+			return false
+	if parts.size() >= 6:
+		if not parts[5].is_valid_int():
+			return false
+		new_fullmove = int(parts[5])
+		if new_fullmove < 1:
+			return false
+
+	# Commit validated state atomically.
+	board = new_board
+	turn = WHITE if parts[1] == "w" else BLACK
+	castling_rights = new_castling
+	en_passant_sq = new_ep
+	halfmove_clock = new_halfmove
+	fullmove_number = new_fullmove
 	position_counts.clear()
 	move_history.clear()
 	captured_by_white.clear()
@@ -159,6 +216,68 @@ func load_fen(fen: String) -> bool:
 	_record_position()
 	return true
 
+
+func to_fen() -> String:
+	var ranks: PackedStringArray = PackedStringArray()
+	for rank in range(7, -1, -1):
+		var row: String = ""
+		var empty_run: int = 0
+		for file in range(8):
+			var p: int = board[rank * 8 + file]
+			if p == EMPTY:
+				empty_run += 1
+				continue
+			if empty_run > 0:
+				row += str(empty_run)
+				empty_run = 0
+			var ch: String = "?"
+			match absi(p):
+				PAWN:
+					ch = "P"
+				KNIGHT:
+					ch = "N"
+				BISHOP:
+					ch = "B"
+				ROOK:
+					ch = "R"
+				QUEEN:
+					ch = "Q"
+				KING:
+					ch = "K"
+			if p < 0:
+				ch = ch.to_lower()
+			row += ch
+		if empty_run > 0:
+			row += str(empty_run)
+		ranks.append(row)
+
+	var side: String = "w" if turn == WHITE else "b"
+	var castle: String = ""
+	if (castling_rights & CASTLE_WK) != 0:
+		castle += "K"
+	if (castling_rights & CASTLE_WQ) != 0:
+		castle += "Q"
+	if (castling_rights & CASTLE_BK) != 0:
+		castle += "k"
+	if (castling_rights & CASTLE_BQ) != 0:
+		castle += "q"
+	if castle.is_empty():
+		castle = "-"
+	var ep: String = "-"
+	if en_passant_sq >= 0 and en_passant_sq < 64:
+		ep = FILE_CHARS[en_passant_sq & 7] + str((en_passant_sq >> 3) + 1)
+	return "%s %s %s %s %d %d" % ["/".join(ranks), side, castle, ep, halfmove_clock, fullmove_number]
+
+
+func get_initial_fen() -> String:
+	# Reconstruct the position before the first recorded move without touching
+	# the live engine state (used to restore/replay games from any start FEN).
+	var tmp: ChessEngine = clone_state()
+	for i in range(move_history.size() - 1, -1, -1):
+		var record: Dictionary = move_history[i]
+		tmp.unmake_move_fast(record["move"], record["snap"])
+		tmp.fullmove_number = int(record["fullmove_before"])
+	return tmp.to_fen()
 
 
 func clone_state() -> ChessEngine:
@@ -215,7 +334,39 @@ func get_position_key() -> String:
 	var sb: PackedStringArray = PackedStringArray()
 	for i in range(64):
 		sb.append(str(board[i]))
-	return ",".join(sb) + "|" + str(turn) + "|" + str(castling_rights) + "|" + str(en_passant_sq)
+	# FIDE repetition only distinguishes an en-passant target when a legal
+	# en-passant capture is actually available in this position.
+	return ",".join(sb) + "|" + str(turn) + "|" + str(castling_rights) + "|" + str(_ep_key_square())
+
+
+func _ep_key_square() -> int:
+	if en_passant_sq < 0 or en_passant_sq >= 64:
+		return -1
+	var color: int = turn
+	var ep_rank: int = en_passant_sq >> 3
+	var ep_file: int = en_passant_sq & 7
+	var pawn_rank: int = ep_rank - color
+	if pawn_rank < 0 or pawn_rank > 7:
+		return -1
+	var victim_sq: int = pawn_rank * 8 + ep_file
+	var victim: int = board[victim_sq]
+	if victim != -PAWN * color:
+		return -1
+	var pawn: int = PAWN * color
+	for df: int in [-1, 1]:
+		var pf: int = ep_file + df
+		if pf < 0 or pf > 7:
+			continue
+		var from_sq: int = pawn_rank * 8 + pf
+		if board[from_sq] != pawn:
+			continue
+		var ep_mv: Dictionary = _make_move_dict(from_sq, en_passant_sq, pawn, victim, 0, true)
+		var snap: Dictionary = make_move_fast(ep_mv)
+		var legal: bool = not is_in_check(color)
+		unmake_move_fast(ep_mv, snap)
+		if legal:
+			return en_passant_sq
+	return -1
 
 
 func _record_position() -> void:

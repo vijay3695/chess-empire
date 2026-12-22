@@ -549,6 +549,8 @@ func face_world_point_smooth(target_pos: Vector3, dur: float = 0.14) -> void:
 func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = Callable()) -> void:
 	if not is_inside_tree():
 		return
+	_action_token += 1
+	var tok: int = _action_token
 	_kill_active_tweens()
 	_is_animating_action = true
 	var start_pos: Vector3 = global_position
@@ -565,7 +567,9 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 		else:
 			var turn_tw: Tween = _new_tween()
 			turn_tw.tween_property(self, "rotation:y", travel_yaw, 0.09).set_trans(Tween.TRANS_QUAD)
-			await _await_tween_safe(turn_tw, 0.6)
+			await _await_tween_safe(turn_tw, 0.6, tok)
+			if tok != _action_token:
+				return
 			if not is_inside_tree():
 				_is_animating_action = false
 				return
@@ -582,7 +586,9 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 			var front: bool = (i < 2)
 			rear_tw.tween_property(_mount_legs[i], "rotation:x", -0.46 if front else 0.16, 0.11)
 		rear_tw.tween_interval(0.11)
-		await _await_tween_safe(rear_tw, 0.6)
+		await _await_tween_safe(rear_tw, 0.6, tok)
+		if tok != _action_token:
+			return
 		if not is_inside_tree():
 			_is_animating_action = false
 			return
@@ -592,6 +598,8 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 		mid.y += 1.05
 		var leap_tw: Tween = _new_tween()
 		leap_tw.tween_method(func(t: float) -> void:
+			if tok != _action_token:
+				return
 			var p0: Vector3 = start_pos.lerp(mid, t)
 			var p1: Vector3 = mid.lerp(target_pos, t)
 			global_position = p0.lerp(p1, t)
@@ -605,7 +613,9 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 				else:
 					_mount_legs[i].rotation.x = lerpf(0.48, -0.20, t)
 		, 0.0, 1.0, leap_dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
-		await _await_tween_safe(leap_tw, 1.2)
+		await _await_tween_safe(leap_tw, 1.2, tok)
+		if tok != _action_token:
+			return
 		if not is_inside_tree():
 			_is_animating_action = false
 			return
@@ -620,7 +630,9 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 		if _mount_pivot != null:
 			land_tw.tween_property(_mount_pivot, "rotation:x", 0.07, 0.07)
 		land_tw.tween_interval(0.07)
-		await _await_tween_safe(land_tw, 0.5)
+		await _await_tween_safe(land_tw, 0.5, tok)
+		if tok != _action_token:
+			return
 		if not is_inside_tree():
 			_is_animating_action = false
 			return
@@ -634,17 +646,26 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 		for leg: Node3D in _mount_legs:
 			rec_tw.tween_property(leg, "rotation:x", 0.0, 0.10)
 		rec_tw.tween_interval(0.10)
-		await _await_tween_safe(rec_tw, 0.5)
+		await _await_tween_safe(rec_tw, 0.5, tok)
+		if tok != _action_token:
+			return
+		if not is_inside_tree():
+			_is_animating_action = false
+			return
 	else:
 		var tw: Tween = _new_tween()
 		if piece_type == ChessEngine.ROOK and not fast_mode:
 			tw.tween_method(func(t: float) -> void:
+				if tok != _action_token:
+					return
 				global_position = start_pos.lerp(target_pos, t)
 				for w: Node3D in _wheels:
 					w.rotation.x = t * dist * 2.8
 			, 0.0, 1.0, dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 		elif piece_type == ChessEngine.BISHOP and not fast_mode:
 			tw.tween_method(func(t: float) -> void:
+				if tok != _action_token:
+					return
 				global_position = start_pos.lerp(target_pos, t)
 				if _body_root != null:
 					_body_root.position.y = _body_base_y + absf(sin(t * PI * 4.0)) * 0.09
@@ -655,6 +676,8 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 			, 0.0, 1.0, dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
 		else:
 			tw.tween_method(func(t: float) -> void:
+				if tok != _action_token:
+					return
 				global_position = start_pos.lerp(target_pos, t)
 				if not fast_mode:
 					var stride_phase: float = t * PI * 4.0
@@ -666,13 +689,22 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 					if _right_leg != null:
 						_right_leg.rotation.x = -sin(stride_phase) * 0.38
 			, 0.0, 1.0, dur).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-		await _await_tween_safe(tw, 1.6)
+		await _await_tween_safe(tw, 1.6, tok)
+		if tok != _action_token:
+			return
 		if not is_inside_tree():
 			_is_animating_action = false
 			return
-		if on_land.is_valid() and (piece_type == ChessEngine.BISHOP or piece_type == ChessEngine.ROOK):
+		global_position = target_pos
+		# Landing FX (dust/shake) should fire for every piece type in all camera modes.
+		if on_land.is_valid():
 			on_land.call()
+		if tok != _action_token:
+			return
 
+	if not is_inside_tree():
+		_is_animating_action = false
+		return
 	global_position = target_pos
 	_reset_pose_immediate()
 	_is_animating_action = false
@@ -683,6 +715,8 @@ func animate_move_to(target_pos: Vector3, fast_mode: bool, on_land: Callable = C
 func animate_spear_throw_windup(target_pos: Vector3) -> void:
 	if not is_inside_tree():
 		return
+	_action_token += 1
+	var tok: int = _action_token
 	_kill_active_tweens()
 	_is_animating_action = true
 	face_world_point_smooth(target_pos, 0.14)
@@ -695,13 +729,18 @@ func animate_spear_throw_windup(target_pos: Vector3) -> void:
 	if _mount_pivot != null:
 		tw.tween_property(_mount_pivot, "rotation:x", -0.20, 0.34).set_trans(Tween.TRANS_SINE)
 	tw.tween_interval(0.34)
-	await _await_tween_safe(tw, 1.0)
+	await _await_tween_safe(tw, 1.0, tok)
+	if tok != _action_token:
+		return
 
 
 func animate_spear_throw_release() -> void:
 	if not is_inside_tree():
 		_is_animating_action = false
 		return
+	_action_token += 1
+	var tok: int = _action_token
+	_kill_active_tweens()
 	var tw: Tween = _new_tween()
 	tw.set_parallel(true)
 	if _right_arm != null:
@@ -711,7 +750,9 @@ func animate_spear_throw_release() -> void:
 	if _mount_pivot != null:
 		tw.tween_property(_mount_pivot, "rotation:x", 0.0, 0.18)
 	tw.tween_interval(0.18)
-	await _await_tween_safe(tw, 0.8)
+	await _await_tween_safe(tw, 0.8, tok)
+	if tok != _action_token:
+		return
 	if not is_inside_tree():
 		_is_animating_action = false
 		return
@@ -722,7 +763,9 @@ func animate_spear_throw_release() -> void:
 	if _body_root != null:
 		tw2.tween_property(_body_root, "rotation:x", 0.0, 0.30)
 	tw2.tween_interval(0.30)
-	await _await_tween_safe(tw2, 0.9)
+	await _await_tween_safe(tw2, 0.9, tok)
+	if tok != _action_token:
+		return
 	_is_animating_action = false
 
 
@@ -730,6 +773,7 @@ func animate_spear_throw_release() -> void:
 func animate_defensive_brace(attacker_pos: Vector3) -> void:
 	if _is_defeated or not is_inside_tree():
 		return
+	_action_token += 1
 	_kill_active_tweens()
 	_is_animating_action = true
 	face_world_point_smooth(attacker_pos, 0.12)
@@ -748,6 +792,7 @@ func animate_defensive_brace(attacker_pos: Vector3) -> void:
 func animate_guard_break(impact_dir: Vector3 = Vector3.ZERO) -> void:
 	if _is_defeated or not is_inside_tree():
 		return
+	_action_token += 1
 	_kill_active_tweens()
 	var push_dir: Vector3 = impact_dir
 	push_dir.y = 0.0
@@ -1063,6 +1108,8 @@ func animate_attack_strike(target_pos: Vector3, victim: ChessPiece, on_clash: Ca
 func animate_defeat(impact_dir: Vector3 = Vector3.ZERO, heavy_blow: bool = false) -> void:
 	if _is_defeated or not is_inside_tree():
 		return
+	_action_token += 1
+	var tok: int = _action_token
 	_kill_active_tweens()
 	_is_defeated = true
 	_is_animating_action = true
@@ -1108,8 +1155,8 @@ func animate_defeat(impact_dir: Vector3 = Vector3.ZERO, heavy_blow: bool = false
 	if _left_arm != null:
 		tw_jolt.tween_property(_left_arm, "rotation:x", -1.55, 0.09)
 	tw_jolt.tween_interval(0.09)
-	await _await_tween_safe(tw_jolt, 0.35)
-	if not is_inside_tree():
+	await _await_tween_safe(tw_jolt, 0.35, tok)
+	if tok != _action_token or not is_inside_tree():
 		return
 
 	# Phase 2: Heavy collapse & ground slam cleanly off the conquered square
@@ -1123,8 +1170,8 @@ func animate_defeat(impact_dir: Vector3 = Vector3.ZERO, heavy_blow: bool = false
 		tw_fall.tween_property(_body_root, "rotation:z", fall_side, 0.22)
 		tw_fall.tween_property(_body_root, "position:y", 0.06, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw_fall.tween_interval(0.22)
-	await _await_tween_safe(tw_fall, 0.45)
-	if not is_inside_tree():
+	await _await_tween_safe(tw_fall, 0.45, tok)
+	if tok != _action_token or not is_inside_tree():
 		return
 
 	# Tiny grounded settle bounce on granite, then brief stillness & clean sink
@@ -1134,8 +1181,8 @@ func animate_defeat(impact_dir: Vector3 = Vector3.ZERO, heavy_blow: bool = false
 		tw_end.tween_property(_body_root, "position:y", 0.05, 0.06).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw_end.tween_interval(0.22)
 	tw_end.tween_property(self, "position:y", -0.95, 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	await _await_tween_safe(tw_end, 0.75)
-	if is_inside_tree():
+	await _await_tween_safe(tw_end, 0.75, tok)
+	if tok == _action_token and is_inside_tree():
 		queue_free()
 
 
@@ -1143,6 +1190,8 @@ func animate_defeat(impact_dir: Vector3 = Vector3.ZERO, heavy_blow: bool = false
 func animate_give_check(enemy_king_pos: Vector3) -> void:
 	if not is_inside_tree():
 		return
+	_action_token += 1
+	var tok: int = _action_token
 	_kill_active_tweens()
 	_is_animating_action = true
 	face_world_point_smooth(enemy_king_pos, 0.14)
@@ -1160,7 +1209,9 @@ func animate_give_check(enemy_king_pos: Vector3) -> void:
 		tw.parallel().tween_property(_mount_pivot, "rotation:x", 0.0, 0.22)
 	if _trunk_pivot != null:
 		tw.parallel().tween_property(_trunk_pivot, "rotation:x", 0.0, 0.22)
-	await _await_tween_safe(tw, 1.4)
+	await _await_tween_safe(tw, 1.4, tok)
+	if tok != _action_token:
+		return
 	_is_animating_action = false
 
 
@@ -1168,9 +1219,12 @@ func animate_give_check(enemy_king_pos: Vector3) -> void:
 func animate_checkmate_king_fall(impact_dir: Vector3 = Vector3.ZERO) -> void:
 	if not is_inside_tree():
 		return
+	_action_token += 1
+	var tok: int = _action_token
 	_kill_active_tweens()
 	_is_defeated = true
 	_in_defensive_check = false
+	_is_animating_action = true
 
 	var push_dir: Vector3 = impact_dir
 	push_dir.y = 0.0
@@ -1189,8 +1243,8 @@ func animate_checkmate_king_fall(impact_dir: Vector3 = Vector3.ZERO) -> void:
 	if _head_pivot != null:
 		stag_tw.tween_property(_head_pivot, "rotation:x", -0.45, 0.14)
 	stag_tw.tween_interval(0.14)
-	await _await_tween_safe(stag_tw, 0.6)
-	if not is_inside_tree():
+	await _await_tween_safe(stag_tw, 0.6, tok)
+	if tok != _action_token or not is_inside_tree():
 		return
 
 	if _crown_node != null and is_instance_valid(_crown_node):
@@ -1217,12 +1271,19 @@ func animate_checkmate_king_fall(impact_dir: Vector3 = Vector3.ZERO) -> void:
 		tw.tween_property(_body_root, "rotation:x", -PI * 0.47, 0.54).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	else:
 		tw.tween_interval(0.5)
-	await _await_tween_safe(tw, 1.5)
+	await _await_tween_safe(tw, 1.5, tok)
+
+
+func is_defeated() -> bool:
+	return _is_defeated
 
 
 func animate_victory_celebrate() -> void:
 	if _is_defeated or not is_inside_tree():
 		return
+	_action_token += 1
+	_kill_active_tweens()
+	_is_animating_action = true
 	var tw: Tween = _new_tween()
 	if _right_arm != null:
 		tw.tween_property(_right_arm, "rotation:x", -2.10, 0.32).set_trans(Tween.TRANS_QUAD)

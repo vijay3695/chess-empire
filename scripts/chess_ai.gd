@@ -10,6 +10,8 @@ enum Difficulty {
 
 const INF := 1000000
 const MATE_SCORE := 900000
+const SEARCH_SLICE_MS := 8
+const CHECK_NODE_MASK := 63
 
 const PIECE_VALUES := {
 	ChessEngine.PAWN: 100,
@@ -87,23 +89,34 @@ const PST_KING_MID := [
 	-30,-40,-40,-50,-50,-40,-40,-30,
 ]
 
-var _nodes_visited: int = 0
-var _slice_deadline_ms: int = 0
-var _search_deadline_ms: int = 0
-var _aborted: bool = false
-var _cancel_requested: bool = false
+
+# Every search owns its own state so an older cancelled coroutine can never
+# corrupt the node count, deadline, or abort flag of a newer search.
+class SearchState extends RefCounted:
+	var generation: int = 0
+	var nodes: int = 0
+	var search_deadline_ms: int = 0
+	var slice_deadline_ms: int = 0
+	var aborted: bool = false
+
+
+# Monotonically increasing search id. cancel_search() or starting a newer search
+# invalidates every older in-flight choose_move_async call.
+var _generation: int = 0
 
 
 func cancel_search() -> void:
-	_cancel_requested = true
+	_generation += 1
+
+
+func is_search_cancelled(generation: int) -> bool:
+	return generation != _generation
 
 
 # Async, frame-sliced best move search so the UI and 3D animations never freeze
 func choose_move_async(engine: ChessEngine, difficulty: int, tree: SceneTree) -> Dictionary:
-	_cancel_requested = false
-	_aborted = false
-	_nodes_visited = 0
-
+	_generation += 1
+	var gen: int = _generation
 	var sim: ChessEngine = engine.clone_state()
 	var legal_moves: Array[Dictionary] = sim.generate_legal_moves(sim.turn)
 	if legal_moves.is_empty():
@@ -114,7 +127,7 @@ func choose_move_async(engine: ChessEngine, difficulty: int, tree: SceneTree) ->
 	# Beginner: mostly shallow/random with slight preference for captures
 	if difficulty == Difficulty.BEGINNER:
 		await tree.process_frame
-		if _cancel_requested:
+		if is_search_cancelled(gen):
 			return {}
 		return _choose_beginner_move(sim, legal_moves)
 
@@ -137,54 +150,71 @@ func choose_move_async(engine: ChessEngine, difficulty: int, tree: SceneTree) ->
 			use_quiescence = true
 
 	var start_ms: int = Time.get_ticks_msec()
-	_search_deadline_ms = start_ms + time_budget_ms
-	_slice_deadline_ms = start_ms + 10
+	var st := SearchState.new()
+	st.generation = gen
+	st.search_deadline_ms = start_ms + time_budget_ms
+	st.slice_deadline_ms = start_ms + SEARCH_SLICE_MS
 
 	var best_move: Dictionary = legal_moves[0]
+	legal_moves.shuffle()
 	_order_moves(legal_moves, {})
 
 	# Iterative deepening from depth 1..max_depth
 	for depth in range(1, max_depth + 1):
-		if _cancel_requested:
+		if is_search_cancelled(gen):
 			return {}
-		_aborted = false
+		if Time.get_ticks_msec() >= st.search_deadline_ms:
+			break
+		st.aborted = false
 		var alpha: int = -INF
 		var beta: int = INF
 		var current_best_move: Dictionary = legal_moves[0]
 		var current_best_score: int = -INF
+		var completed_moves: int = 0
 
 		_order_moves(legal_moves, best_move)
 
 		for mv: Dictionary in legal_moves:
-			if _cancel_requested:
+			if is_search_cancelled(gen):
 				return {}
+			if Time.get_ticks_msec() >= st.search_deadline_ms:
+				st.aborted = true
+				break
 			var snap: Dictionary = sim.make_move_fast(mv)
-			var score: int = -await _negamax(sim, depth - 1, -beta, -alpha, use_quiescence, tree, 1)
+			var child_score: int = await _negamax(sim, depth - 1, -beta, -alpha, use_quiescence, tree, st, 1)
+			var score: int = -child_score
 			sim.unmake_move_fast(mv, snap)
 
-			if _aborted or _cancel_requested:
+			if is_search_cancelled(gen):
+				return {}
+			if st.aborted:
 				break
-
-			# Small tie-break variety for intermediate
-			if difficulty == Difficulty.INTERMEDIATE:
-				score += randi_range(-8, 8)
+			completed_moves += 1
 
 			if score > current_best_score:
 				current_best_score = score
 				current_best_move = mv
+			elif score == current_best_score and difficulty == Difficulty.INTERMEDIATE:
+				# Pick randomly among equally good root moves for variety without corrupting scores.
+				if (randi() & 1) == 0:
+					current_best_move = mv
 			if score > alpha:
 				alpha = score
 
-		if not _aborted and not _cancel_requested:
+		# Only adopt an iteration that finished cleanly; a time-aborted iteration
+		# could contain misleading scores after the cut-off point.
+		if not st.aborted and completed_moves == legal_moves.size():
 			best_move = current_best_move
 			if current_best_score >= MATE_SCORE - 100:
 				break
 		else:
 			break
 
-		if Time.get_ticks_msec() >= _search_deadline_ms:
+		if Time.get_ticks_msec() >= st.search_deadline_ms:
 			break
 
+	if is_search_cancelled(gen):
+		return {}
 	return best_move
 
 
@@ -201,6 +231,16 @@ func _choose_beginner_move(sim: ChessEngine, legal_moves: Array[Dictionary]) -> 
 	return scored[pick]["move"]
 
 
+func _search_should_stop(st: SearchState) -> bool:
+	if is_search_cancelled(st.generation):
+		st.aborted = true
+		return true
+	if Time.get_ticks_msec() >= st.search_deadline_ms:
+		st.aborted = true
+		return true
+	return false
+
+
 func _negamax(
 	sim: ChessEngine,
 	depth: int,
@@ -208,25 +248,36 @@ func _negamax(
 	beta: int,
 	use_quiescence: bool,
 	tree: SceneTree,
+	st: SearchState,
 	ply: int
 ) -> int:
-	_nodes_visited += 1
-	if (_nodes_visited & 127) == 0:
-		var now: int = Time.get_ticks_msec()
-		if _cancel_requested or now >= _search_deadline_ms:
-			_aborted = true
+	st.nodes += 1
+	if (st.nodes & CHECK_NODE_MASK) == 0:
+		if _search_should_stop(st):
 			return 0
-		if now >= _slice_deadline_ms:
+		var now: int = Time.get_ticks_msec()
+		if now >= st.slice_deadline_ms:
 			await tree.process_frame
-			if _cancel_requested:
-				_aborted = true
+			if _search_should_stop(st):
 				return 0
-			_slice_deadline_ms = Time.get_ticks_msec() + 10
+			now = Time.get_ticks_msec()
+			if now >= st.search_deadline_ms:
+				st.aborted = true
+				return 0
+			st.slice_deadline_ms = now + SEARCH_SLICE_MS
 
 	if depth <= 0:
 		if use_quiescence:
-			return _quiescence(sim, alpha, beta, 3)
+			return _quiescence(sim, alpha, beta, 4, st, ply)
+		# Even at the horizon, detect checkmate so the engine never overlooks a mate in one.
+		if sim.is_in_check(sim.turn):
+			var replies: Array[Dictionary] = sim.generate_legal_moves(sim.turn)
+			if replies.is_empty():
+				return -MATE_SCORE + ply
 		return _evaluate(sim)
+
+	if sim.halfmove_clock >= 100:
+		return 0
 
 	var legal_moves: Array[Dictionary] = sim.generate_legal_moves(sim.turn)
 	if legal_moves.is_empty():
@@ -234,18 +285,16 @@ func _negamax(
 			return -MATE_SCORE + ply
 		return 0 # Stalemate
 
-	if sim.halfmove_clock >= 100:
-		return 0
-
 	_order_moves(legal_moves, {})
 
 	var best: int = -INF
 	for mv: Dictionary in legal_moves:
 		var snap: Dictionary = sim.make_move_fast(mv)
-		var score: int = -await _negamax(sim, depth - 1, -beta, -alpha, use_quiescence, tree, ply + 1)
+		var child_score: int = await _negamax(sim, depth - 1, -beta, -alpha, use_quiescence, tree, st, ply + 1)
+		var score: int = -child_score
 		sim.unmake_move_fast(mv, snap)
 
-		if _aborted:
+		if st.aborted:
 			return 0
 
 		if score > best:
@@ -258,34 +307,77 @@ func _negamax(
 	return best
 
 
-func _quiescence(sim: ChessEngine, alpha: int, beta: int, qdepth: int) -> int:
-	_nodes_visited += 1
+func _quiescence(sim: ChessEngine, alpha: int, beta: int, qdepth: int, st: SearchState, ply: int) -> int:
+	st.nodes += 1
+	if (st.nodes & CHECK_NODE_MASK) == 0 and _search_should_stop(st):
+		return 0
+
+	var in_check: bool = sim.is_in_check(sim.turn)
+	if in_check:
+		# Never stand pat while in check: search every legal evasion or score mate.
+		var legal_moves: Array[Dictionary] = sim.generate_legal_moves(sim.turn)
+		if legal_moves.is_empty():
+			return -MATE_SCORE + ply
+		if qdepth <= -2:
+			return _evaluate(sim)
+		_order_moves(legal_moves, {})
+		var best: int = -INF
+		for mv: Dictionary in legal_moves:
+			var snap: Dictionary = sim.make_move_fast(mv)
+			var child_score: int = -_quiescence(sim, -beta, -alpha, qdepth - 1, st, ply + 1)
+			var score: int = -child_score
+			sim.unmake_move_fast(mv, snap)
+			if st.aborted:
+				return 0
+			if score > best:
+				best = score
+			if score > alpha:
+				alpha = score
+			if alpha >= beta:
+				break
+		return best
+
 	var stand_pat: int = _evaluate(sim)
 	if stand_pat >= beta:
 		return beta
-	if alpha < stand_pat:
+	if stand_pat > alpha:
 		alpha = stand_pat
 	if qdepth <= 0:
 		return alpha
 
-	var legal_moves: Array[Dictionary] = sim.generate_legal_moves(sim.turn)
-	if legal_moves.is_empty():
-		if sim.is_in_check(sim.turn):
-			return -MATE_SCORE + 50
-		return 0
-	var captures: Array[Dictionary] = []
-	for mv: Dictionary in legal_moves:
+	# Generate pseudo-legal tactical moves and verify legality only as we search them.
+	var pseudo: Array[Dictionary] = sim.generate_pseudo_legal_moves(sim.turn)
+	var tactical: Array[Dictionary] = []
+	for mv: Dictionary in pseudo:
 		if int(mv["captured"]) != ChessEngine.EMPTY or int(mv["promotion"]) != 0:
-			captures.append(mv)
-	if captures.is_empty():
+			tactical.append(mv)
+	if tactical.is_empty():
 		return alpha
 
-	_order_moves(captures, {})
+	_order_moves(tactical, {})
 
-	for mv: Dictionary in captures:
+	for mv: Dictionary in tactical:
+		var cap_val: int = 0
+		var cap_piece: int = int(mv["captured"])
+		if cap_piece != ChessEngine.EMPTY:
+			cap_val = int(PIECE_VALUES[absi(cap_piece)])
+		var prom_val: int = 0
+		var prom_piece: int = int(mv["promotion"])
+		if prom_piece != 0:
+			prom_val = int(PIECE_VALUES[prom_piece])
+		if stand_pat + cap_val + prom_val + 200 < alpha:
+			continue
+
 		var snap: Dictionary = sim.make_move_fast(mv)
-		var score: int = -_quiescence(sim, -beta, -alpha, qdepth - 1)
+		var mover_color: int = -sim.turn
+		if sim.is_in_check(mover_color):
+			sim.unmake_move_fast(mv, snap)
+			continue
+		var child_score: int = -_quiescence(sim, -beta, -alpha, qdepth - 1, st, ply + 1)
+		var score: int = -child_score
 		sim.unmake_move_fast(mv, snap)
+		if st.aborted:
+			return 0
 		if score >= beta:
 			return beta
 		if score > alpha:

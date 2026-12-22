@@ -12,6 +12,7 @@ signal auto_flip_toggled(enabled: bool)
 signal graphics_quality_changed(level: int)
 signal audio_volumes_changed(master: float, music: float, sfx: float)
 signal promotion_chosen(piece_type: int)
+signal promotion_cancelled()
 signal play_again_requested()
 signal replay_requested()
 signal replay_pause_toggled()
@@ -253,8 +254,6 @@ func _build_hud_layer() -> void:
 	btn_box.add_child(_undo_btn)
 
 	btn_box.add_child(_make_btn("New Battle", func() -> void:
-		_gameover_banner.visible = false
-		_promo_strip.visible = false
 		_emit_start_game()
 	))
 
@@ -398,10 +397,16 @@ func _build_promotion_strip() -> void:
 	for ch: Array in choices:
 		var pt: int = int(ch[1])
 		var b := _make_btn(str(ch[0]), func() -> void:
-			_promo_strip.visible = false
+			hide_promotion_modal()
 			promotion_chosen.emit(pt)
 		, 108)
 		hb.add_child(b)
+	var cancel_b := _make_btn("Cancel", func() -> void:
+		hide_promotion_modal()
+		promotion_cancelled.emit()
+	, 82)
+	cancel_b.add_theme_stylebox_override("normal", _make_stylebox(Color(0.28, 0.12, 0.10, 0.96), Color(0.86, 0.50, 0.36, 0.95), 6, 1, 11, 6))
+	hb.add_child(cancel_b)
 
 
 func _build_gameover_banner() -> void:
@@ -686,8 +691,7 @@ func _add_slider_row(parent: Control, label_text: String, initial_val: float) ->
 
 
 func _emit_start_game() -> void:
-	_options_drawer.visible = false
-	_style_toggle_btn(_options_btn, false)
+	hide_all_modals()
 	_refresh_cinematic_labels()
 	start_game_requested.emit({
 		"vs_ai": config_vs_ai,
@@ -729,15 +733,21 @@ func update_camera_mode_ui(mode: int) -> void:
 
 # --- Public UI State Helpers (Zero Blocking Dialogues!) ---
 func show_main_menu() -> void:
+	hide_all_modals()
 	_options_drawer.visible = true
 	_style_toggle_btn(_options_btn, true)
 
 
 func hide_all_modals() -> void:
-	_options_drawer.visible = false
-	_style_toggle_btn(_options_btn, false)
-	_promo_strip.visible = false
-	_gameover_banner.visible = false
+	if _options_drawer != null:
+		_options_drawer.visible = false
+	if _options_btn != null:
+		_style_toggle_btn(_options_btn, false)
+	if _promo_strip != null:
+		_promo_strip.visible = false
+	if _gameover_banner != null:
+		_gameover_banner.visible = false
+	hide_state_banner()
 
 
 func show_settings(vis: bool) -> void:
@@ -746,10 +756,27 @@ func show_settings(vis: bool) -> void:
 
 
 func show_promotion_modal() -> void:
-	_promo_strip.visible = true
+	if _promo_strip != null:
+		_promo_strip.visible = true
+
+
+func hide_promotion_modal() -> void:
+	if _promo_strip != null:
+		_promo_strip.visible = false
+
+
+func hide_state_banner() -> void:
+	if _banner_tween != null and _banner_tween.is_valid():
+		_banner_tween.kill()
+	_banner_tween = null
+	if _check_banner != null:
+		_check_banner.visible = false
+		_check_banner.modulate = Color(1, 1, 1, 1)
 
 
 func show_game_over(title_text: String, subtitle_text: String, _stats_text: String) -> void:
+	hide_promotion_modal()
+	hide_state_banner()
 	_go_title_lbl.text = title_text
 	_go_subtitle_lbl.text = subtitle_text
 	if _go_replay_btn != null:
@@ -779,6 +806,7 @@ func set_replay_mode_ui(active: bool) -> void:
 		_style_toggle_btn(_options_btn, false)
 		_promo_strip.visible = false
 		_gameover_banner.visible = false
+		hide_state_banner()
 
 
 func update_replay_status(move_num: int, total_moves: int, paused: bool, finished: bool = false) -> void:

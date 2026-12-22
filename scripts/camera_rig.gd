@@ -79,7 +79,12 @@ func get_mode_name(mode: int = -1) -> String:
 
 func set_pov_target(piece: Node3D) -> void:
 	if piece != null and is_instance_valid(piece):
+		if _pov_piece != piece:
+			_pov_initialized = false
 		_pov_piece = piece
+	else:
+		_pov_piece = null
+		_pov_initialized = false
 
 
 func set_menu_orbit(enabled: bool) -> void:
