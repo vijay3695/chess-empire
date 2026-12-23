@@ -494,18 +494,18 @@ export class FxSystem {
     baseDir.y = Math.max(0.08, Math.min(0.42, baseDir.y + 0.16));
     baseDir.normalize();
 
-    // 1. Soft arterial mist cloud bursts
-    const mistCount = heavy ? 5 : 3;
+    // 1. Soft arterial mist cloud bursts (brief & translucent so crisp floor splatters shine through!)
+    const mistCount = heavy ? 3 : 2;
     for (let i = 0; i < mistCount; i++) {
       const mat = new THREE.SpriteMaterial({
         map: this.bloodMistTex,
         transparent: true,
-        opacity: heavy ? 0.85 : 0.7,
+        opacity: heavy ? 0.52 : 0.42,
         depthWrite: false,
       });
       const sprite = new THREE.Sprite(mat);
       sprite.position.copy(pos);
-      const startScale = heavy ? 0.42 : 0.30;
+      const startScale = heavy ? 0.36 : 0.26;
       sprite.scale.setScalar(startScale);
       this.group.add(sprite);
       this.puffs.push({
@@ -519,10 +519,10 @@ export class FxSystem {
         drag: 3.1,
         gravity: 0.65,
         age: 0,
-        life: heavy ? 0.56 + Math.random() * 0.2 : 0.38 + Math.random() * 0.14,
+        life: heavy ? 0.34 + Math.random() * 0.12 : 0.26 + Math.random() * 0.1,
         startScale,
-        endScale: heavy ? 1.85 : 1.25,
-        baseOpacity: heavy ? 0.82 : 0.68,
+        endScale: heavy ? 1.25 : 0.92,
+        baseOpacity: heavy ? 0.52 : 0.42,
       });
     }
 

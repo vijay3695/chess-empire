@@ -500,8 +500,8 @@ export class PieceModelLibrary {
       bodyAnchor = rider;
       const saddle = findFirstByName(horse, ['prop_rider', 'prop_saddle']);
       if (saddle) {
-        // prop_rider socket has Z = world +Y (up), -Y = world +Z (forward); +90° X stands rider upright facing forward!
-        rider.position.set(0, 0.15, -1.55);
+        // prop_rider socket has Z = world +Y (up), -Y = world +Z (forward); seat hips cleanly atop saddle!
+        rider.position.set(0, 0.25, -0.35);
         rider.rotation.set(Math.PI * 0.5, 0, 0);
         rider.scale.setScalar(1.0);
         saddle.add(rider);
@@ -576,10 +576,10 @@ export class PieceModelLibrary {
         });
       }
 
-      // Charioteer driver (rotate +90° X to stand upright on chariot floor!)
+      // Charioteer driver (use m_tunic_long so bone names match 103/103 anims + upright head!)
       const drvSocket = findFirstByName(chariot, ['prop_driver2', 'prop_driver1']);
       if (drvSocket) {
-        const drv = this.cloneSkinned('m_tunic_short');
+        const drv = this.cloneSkinned('m_tunic_long');
         applyMaterial(
           drv,
           mats.getZeroAdMat('tunic_01', { teamColor: color, roughness: 0.72, metalness: 0.05 })
@@ -685,10 +685,10 @@ export class PieceModelLibrary {
         turretSocket.add(howdah);
       }
 
-      // Mahout driver perched atop neck/shoulder
+      // Mahout driver perched atop neck/shoulder (use m_tunic_long so bone names match 103/103 anims + upright head!)
       const riderSocket = findFirstByName(ele, ['prop-rider']);
       if (riderSocket) {
-        const drv = this.cloneSkinned('m_tunic_short');
+        const drv = this.cloneSkinned('m_tunic_long');
         applyMaterial(
           drv,
           mats.getZeroAdMat('tunic_01', { teamColor: color, roughness: 0.72, metalness: 0.05 })
@@ -705,7 +705,7 @@ export class PieceModelLibrary {
         rightHandSocket = dg.rightHandSocket;
         bodyAnchor = drv;
         drv.rotation.set(Math.PI * 0.5, 0, 0);
-        drv.position.set(0, 0.2, -1.6);
+        drv.position.set(0, -0.35, -2.05);
         riderSocket.add(drv);
         addMixer(drv, {
           idle: 'driver_idle',
