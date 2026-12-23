@@ -39,8 +39,9 @@ export class CameraRig {
   }
 
   cyclePreset(): CameraPreset {
-    const next: CameraPreset =
-      this.preset === 'tactical' ? 'top' : this.preset === 'top' ? 'free' : 'tactical';
+    const order: CameraPreset[] = ['tactical', 'top', 'cinematic', 'free'];
+    const idx = order.indexOf(this.preset);
+    const next = order[(idx + 1) % order.length];
     this.applyPreset(next, this.side, false);
     return next;
   }
@@ -54,14 +55,17 @@ export class CameraRig {
     let t: THREE.Vector3;
 
     if (preset === 'top') {
-      p = new THREE.Vector3(0, 21.5, 0.8 * sgn);
+      p = new THREE.Vector3(0, 22.8, 0.9 * sgn);
       t = new THREE.Vector3(0, 0, 0);
+    } else if (preset === 'cinematic') {
+      p = new THREE.Vector3(9.5 * sgn, 8.8, 15.8 * sgn);
+      t = new THREE.Vector3(0, 1.1, -0.8 * sgn);
     } else if (preset === 'free') {
-      p = new THREE.Vector3(11 * sgn, 11.5, 13.5 * sgn);
-      t = new THREE.Vector3(0, 0.7, 0);
+      p = new THREE.Vector3(12.2 * sgn, 11.8, 14.5 * sgn);
+      t = new THREE.Vector3(0, 0.8, 0);
     } else {
-      p = new THREE.Vector3(0, 13.5, 16.2 * sgn);
-      t = new THREE.Vector3(0, 0.5, -0.4 * sgn);
+      p = new THREE.Vector3(0, 13.8, 17.6 * sgn);
+      t = new THREE.Vector3(0, 0.6, -0.4 * sgn);
     }
 
     if (immediate) {
@@ -84,22 +88,21 @@ export class CameraRig {
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
     dir.normalize();
     const perp = new THREE.Vector3(-dir.z, 0, dir.x);
-    // Pick camera side facing slightly away from the far edge toward center
     if (mid.clone().add(perp).lengthSq() > mid.clone().sub(perp).lengthSq()) {
       perp.negate();
     }
-    const dist = wide ? 8.2 : 6.0;
-    const height = wide ? 4.8 : 3.5;
-    this.goalTarget = new THREE.Vector3(mid.x, wide ? 1.35 : 1.15, mid.z);
-    this.goalPos = mid.clone().addScaledVector(perp, dist).addScaledVector(dir, -1.6);
+    const dist = wide ? 9.6 : 6.6;
+    const height = wide ? 5.6 : 3.8;
+    this.goalTarget = new THREE.Vector3(mid.x, wide ? 1.85 : 1.25, mid.z);
+    this.goalPos = mid.clone().addScaledVector(perp, dist).addScaledVector(dir, -1.8);
     this.goalPos.y = height;
   }
 
   focusArrowVolley(kingPos: THREE.Vector3, attackerSide: PieceColor): void {
     this.focusActive = true;
-    const sgn = attackerSide === 'w' ? -1 : 1; // look over King & nearby shocked army toward sky where arrows fall
+    const sgn = attackerSide === 'w' ? -1 : 1;
     this.goalTarget = new THREE.Vector3(kingPos.x, 1.4, kingPos.z);
-    this.goalPos = new THREE.Vector3(kingPos.x + 5.8, 5.4, kingPos.z - sgn * 8.2);
+    this.goalPos = new THREE.Vector3(kingPos.x + 6.2, 5.6, kingPos.z - sgn * 8.6);
   }
 
   restoreAfterAction(): void {

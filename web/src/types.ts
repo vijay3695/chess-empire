@@ -1,6 +1,6 @@
 export type PieceColor = 'w' | 'b';
 export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
-export type CameraPreset = 'tactical' | 'top' | 'free';
+export type CameraPreset = 'tactical' | 'top' | 'cinematic' | 'free';
 export type GraphicsQuality = 0 | 1 | 2;
 export type AiDifficulty = 0 | 1 | 2 | 3;
 
@@ -9,6 +9,7 @@ export interface GameConfig {
   playerColor: PieceColor;
   difficulty: AiDifficulty;
   cinematic: boolean;
+  autoFlip: boolean;
   quality: GraphicsQuality;
   musicEnabled: boolean;
   masterVolume: number;

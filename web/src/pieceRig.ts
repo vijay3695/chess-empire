@@ -219,7 +219,7 @@ export class PieceRig {
   getHitPoint(heightOverride?: number): THREE.Vector3 {
     const h =
       heightOverride ??
-      (this.type === 'b' ? 1.48 : this.type === 'n' ? 1.42 : this.type === 'r' ? 1.32 : this.type === 'k' ? 1.32 : 1.12);
+      (this.type === 'b' ? 1.98 : this.type === 'n' ? 1.45 : this.type === 'r' ? 1.38 : this.type === 'k' ? 1.38 : 1.12);
     return new THREE.Vector3(this.root.position.x, this.root.position.y + h, this.root.position.z);
   }
 

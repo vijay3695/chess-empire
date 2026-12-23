@@ -42,7 +42,7 @@ jobs:
           test -s dist/assets/audio/sfx_sword_clash.wav
           test -s dist/assets/audio/royal_battle_theme.ogg
           test -s dist/assets/textures/banner_white_tiger.jpg
-          test -s dist/assets/textures/banner_black_tiger.jpg
+          test -s dist/assets/textures/banner_pandiyan_fish.jpg
           echo "=== dist sizes ==="
           du -sh dist dist/assets dist/assets/models dist/assets/audio dist/assets/textures
           ls -lh dist/assets/models
