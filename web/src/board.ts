@@ -250,8 +250,8 @@ export class TempleBoard {
       }
       this.group.add(gop);
     };
-    buildGopuram(-27.5, 0x5c362c); // Pandiyan North temple tower
-    buildGopuram( 27.5, 0x8f6239); // Chola South temple tower
+    buildGopuram(-24.5, 0x5c362c); // Pandiyan North temple tower
+    buildGopuram( 24.5, 0x8f6239); // Chola South temple tower
 
     // Standing brass temple oil lamps (kuththu vilakku / braziers)
     const bowlMat = new THREE.MeshStandardMaterial({ color: 0x8f6729, roughness: 0.44, metalness: 0.72 });
