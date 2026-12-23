@@ -1,2 +1,6 @@
 # Godot web export output
 build/
+
+# Three.js web app build artifacts & dependencies
+web/node_modules/
+web/dist/
