@@ -1,8 +1,16 @@
 import * as THREE from 'three';
 import { Chess, type Move, type Square } from 'chess.js';
-import type { AiRequest, AiResponse, GameConfig, MoveRecord, PieceColor, PieceType } from './types';
+import type {
+  AiRequest,
+  AiResponse,
+  CameraPreset,
+  GameConfig,
+  MoveRecord,
+  PieceColor,
+  PieceType,
+} from './types';
 import { AudioEngine } from './audio';
-import { squareToWorld, TempleBoard } from './board';
+import { squareToWorld, TempleBoard, worldToSquare } from './board';
 import { CameraRig } from './cameraRig';
 import { CombatDirector } from './combat';
 import { FxSystem } from './fx';
@@ -46,18 +54,22 @@ class GraniteEmpireGame {
   private chess = new Chess();
   private history: MoveRecord[] = [];
   private config: GameConfig;
-  private started = false;
   private gameOver = false;
   private animating = false;
   private muted = false;
 
   private selectedSq: string | null = null;
+  private selectedRig: PieceRig | null = null;
   private legalFromSelected: Move[] = [];
   private raycaster = new THREE.Raycaster();
+  private boardPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private planeHit = new THREE.Vector3();
   private pointerDownPos = new THREE.Vector2();
   private pointerNdc = new THREE.Vector2();
+  private activePointers = new Set<number>();
+  private multiTouchUsed = false;
 
-  private aiWorker: Worker;
+  private aiWorker: Worker | null = null;
   private aiReqId = 0;
   private aiThinking = false;
 
@@ -84,7 +96,7 @@ class GraniteEmpireGame {
     const w = window.innerWidth;
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
-    this.camera = new THREE.PerspectiveCamera(44, w / Math.max(1, h), 0.2, 160);
+    this.camera = new THREE.PerspectiveCamera(44, w / Math.max(1, h), 0.2, 180);
 
     this.materials = new PieceMaterials(this.texLoader);
     this.board = new TempleBoard(this.scene, this.renderer, this.texLoader);
@@ -99,7 +111,7 @@ class GraniteEmpireGame {
     this.ui = new UiController({
       onStartNewGame: (cfg) => this.startNewGame(cfg),
       onConfigLiveChange: (cfg) => this.applyLiveConfig(cfg),
-      onResume: () => undefined,
+      onCameraSelect: (preset: CameraPreset) => this.camRig.applyPreset(preset, this.getCameraSide(), false),
       onResign: () => this.resignGame(),
       onUndo: () => this.undoMove(),
       onCycleCamera: () => this.camRig.cyclePreset(),
@@ -114,39 +126,66 @@ class GraniteEmpireGame {
     this.config = this.ui.readConfig();
     this.applyLiveConfig(this.config);
 
-    // Web Worker AI keeps UI + 3D rendering 100% responsive with zero hangs!
-    this.aiWorker = new Worker(new URL('./workers/ai.worker.ts', import.meta.url), {
-      type: 'module',
+    // Safe Web Worker creation with main-thread fallback if a mobile WebView blocks module workers
+    try {
+      this.aiWorker = new Worker(new URL('./workers/ai.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      this.aiWorker.onmessage = (ev: MessageEvent<AiResponse>) => {
+        void this.handleAiResponse(ev.data);
+      };
+      this.aiWorker.onerror = () => {
+        this.aiWorker = null;
+      };
+    } catch {
+      this.aiWorker = null;
+    }
+
+    window.addEventListener('error', (ev) => {
+      this.ui.showBanner(`Error: ${ev.message}`, 'error', 6000);
     });
-    this.aiWorker.onmessage = (ev: MessageEvent<AiResponse>) => {
-      void this.handleAiResponse(ev.data);
-    };
+    window.addEventListener('unhandledrejection', (ev) => {
+      const msg = ev.reason instanceof Error ? ev.reason.message : String(ev.reason);
+      this.ui.showBanner(`Error: ${msg}`, 'error', 6000);
+    });
 
     window.addEventListener('resize', this.onResize);
+    this.canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
+    this.canvas.addEventListener('pointercancel', this.onPointerCancel);
 
     void this.boot();
   }
 
+  private getCameraSide(): PieceColor {
+    if (!this.config.vsAi && this.config.autoFlip) return this.chess.turn();
+    return this.config.playerColor;
+  }
+
   private async boot(): Promise<void> {
     try {
-      this.ui.setLoading(10, 'Preparing royal audio…');
+      this.ui.setLoading(12, 'Preparing Chola & Pandiyan armies…');
       await Promise.all([
         this.lib.loadAll((pct, label) => this.ui.setLoading(15 + pct * 0.8, label)),
         this.audio.preload(),
       ]);
       this.rebuildBoardPieces();
-      this.camRig.applyPreset('tactical', this.config.playerColor, true);
+      this.camRig.applyPreset('tactical', this.getCameraSide(), true);
       this.ui.setLoading(100, 'Ready!', true);
-      this.ui.showMenu(false, false);
       this.syncHud();
+      this.ui.showBanner('Battle ready — tap a piece to move', 'info', 2600);
       this.lastTime = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
+
+      // Immediately let AI open if user saved side = Pandiyan (Black)
+      if (this.config.vsAi && this.chess.turn() !== this.config.playerColor) {
+        this.requestAiMove();
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.ui.setLoading(100, `Failed to load assets: ${msg}`);
+      this.ui.setLoading(100, `Failed to load assets: ${msg}`, false);
     }
   }
 
@@ -185,6 +224,20 @@ class GraniteEmpireGame {
     });
   }
 
+  private setSelectedSquare(sq: string | null, moves: Move[]): void {
+    // Gently drop previous lifted piece
+    if (this.selectedRig && this.selectedRig.alive && !this.selectedRig.busy) {
+      this.selectedRig.root.position.y = 0;
+    }
+    this.selectedSq = sq;
+    this.legalFromSelected = moves;
+    this.selectedRig = sq ? (this.rigs.get(sq) ?? null) : null;
+    if (this.selectedRig && this.selectedRig.alive && !this.selectedRig.busy) {
+      this.selectedRig.root.position.y = 0.28;
+    }
+    this.refreshBoardMarkers();
+  }
+
   private clearAllPieces(): void {
     for (const r of this.allRigs) {
       r.clearEmbedded();
@@ -192,6 +245,7 @@ class GraniteEmpireGame {
     }
     this.allRigs = [];
     this.rigs.clear();
+    this.selectedRig = null;
   }
 
   private rebuildBoardPieces(): void {
@@ -259,8 +313,9 @@ class GraniteEmpireGame {
       else capB.push(m.captured);
     }
     this.ui.setCaptured(capW, capB);
-    this.ui.setTurn(this.chess.turn(), this.aiThinking, this.config.vsAi, this.config.playerColor);
+    this.ui.setTurn(this.chess.turn(), this.aiThinking);
     this.ui.setUndoEnabled(this.history.length > 0 && !this.replaying);
+    this.ui.setMenuActionsEnabled(!this.gameOver, this.history.length > 0);
     const last = this.history[this.history.length - 1];
     this.ui.setTicker(last ? `${this.history.length}. ${last.san}` : 'Ready');
   }
@@ -275,8 +330,7 @@ class GraniteEmpireGame {
     this.combat.cancelAll();
     this.fx.clearBattleFx();
     this.animating = false;
-    this.selectedSq = null;
-    this.legalFromSelected = [];
+    this.setSelectedSquare(null, []);
   }
 
   private startNewGame(cfg: GameConfig): void {
@@ -285,14 +339,13 @@ class GraniteEmpireGame {
     this.applyLiveConfig(cfg);
     this.chess.reset();
     this.history = [];
-    this.started = true;
     this.gameOver = false;
     this.ui.hideGameOver();
-    this.ui.hideMenu();
+    this.ui.hideSettings();
     this.audio.play('click', 0.65, 0.03);
     this.audio.playBattleMusic();
     this.rebuildBoardPieces();
-    this.camRig.applyPreset('tactical', cfg.playerColor, false);
+    this.camRig.applyPreset(this.camRig.getPreset(), this.getCameraSide(), false);
     this.syncHud();
 
     if (cfg.vsAi && cfg.playerColor === 'b') {
@@ -301,17 +354,17 @@ class GraniteEmpireGame {
   }
 
   private resignGame(): void {
-    if (!this.started || this.gameOver) return;
+    if (this.gameOver) return;
     this.cancelPendingWork();
     this.gameOver = true;
     const loser = this.config.vsAi ? this.config.playerColor : this.chess.turn();
-    const winner = loser === 'w' ? 'Black' : 'White';
-    this.ui.showGameOver('Resigned', `${winner} wins the battlefield.`, this.history.length > 0, this.history.length > 0);
+    const winner = loser === 'w' ? 'Pandiyan' : 'Chola';
+    this.ui.showGameOver('Resigned', `${winner} claims victory.`, this.history.length > 0, this.history.length > 0);
     this.syncHud();
   }
 
   /**
-   * Undo works reliably in ALL states — including Draw, Checkmate, Resign, and vs AI!
+   * Undo works cleanly in ALL states — including Draw, Checkmate, Resign, and vs AI!
    */
   private undoMove(): void {
     if (this.history.length === 0) return;
@@ -320,7 +373,6 @@ class GraniteEmpireGame {
     this.cancelPendingWork();
     this.ui.hideGameOver();
 
-    // If vs AI and player's turn (or game ended after AI's reply), pop both AI reply and player's move so player retries cleanly
     const popTwo = this.config.vsAi && this.chess.turn() === this.config.playerColor && this.history.length >= 2;
     const plies = popTwo ? 2 : 1;
     for (let i = 0; i < plies; i++) {
@@ -341,18 +393,35 @@ class GraniteEmpireGame {
     }
   }
 
+  private runFallbackAi(reqId: number): void {
+    window.setTimeout(() => {
+      if (reqId !== this.aiReqId || this.gameOver || this.replaying) return;
+      const moves = this.chess.moves({ verbose: true });
+      if (moves.length === 0) return;
+      const caps = moves.filter((m) => m.captured);
+      const pool = caps.length > 0 ? caps : moves;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      void this.handleAiResponse({ id: reqId, from: pick.from, to: pick.to, promotion: pick.promotion });
+    }, 280);
+  }
+
   private requestAiMove(): void {
     if (!this.config.vsAi || this.gameOver || this.replaying) return;
     if (this.chess.turn() === this.config.playerColor) return;
     const reqId = ++this.aiReqId;
     this.aiThinking = true;
     this.syncHud();
-    const req: AiRequest = {
-      id: reqId,
-      fen: this.chess.fen(),
-      difficulty: this.config.difficulty,
-    };
-    this.aiWorker.postMessage(req);
+
+    if (this.aiWorker) {
+      const req: AiRequest = {
+        id: reqId,
+        fen: this.chess.fen(),
+        difficulty: this.config.difficulty,
+      };
+      this.aiWorker.postMessage(req);
+    } else {
+      this.runFallbackAi(reqId);
+    }
   }
 
   private async handleAiResponse(res: AiResponse): Promise<void> {
@@ -369,27 +438,48 @@ class GraniteEmpireGame {
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
 
-    // Check pieces first (makes tall Elephants/Knights effortless to tap!)
+    // 1. Check sculpted 3D pieces first (walks parent chain cleanly)
     const pieceHits = this.raycaster.intersectObjects(this.pieceGroup.children, true);
     for (const hit of pieceHits) {
-      const sq = hit.object.userData.pieceSquare as string | undefined;
-      if (sq && this.rigs.get(sq)?.alive) return sq;
+      let cur: THREE.Object3D | null = hit.object;
+      while (cur) {
+        const sq = cur.userData.pieceSquare as string | undefined;
+        if (sq && this.rigs.get(sq)?.alive) return sq;
+        cur = cur.parent;
+      }
     }
 
+    // 2. Check board tile meshes
     const tileHits = this.raycaster.intersectObjects(this.board.tileMeshes, false);
     if (tileHits.length > 0) {
       return (tileHits[0].object.userData.square as string | undefined) ?? null;
+    }
+
+    // 3. Fallback: intersect infinite y=0 board plane so seam taps on mobile never miss!
+    if (this.raycaster.ray.intersectPlane(this.boardPlane, this.planeHit)) {
+      return worldToSquare(this.planeHit);
     }
     return null;
   }
 
   private onPointerDown = (ev: PointerEvent): void => {
     this.audio.unlock();
+    this.activePointers.add(ev.pointerId);
+    if (this.activePointers.size > 1) {
+      this.multiTouchUsed = true;
+      return;
+    }
+    this.multiTouchUsed = false;
     this.pointerDownPos.set(ev.clientX, ev.clientY);
   };
 
+  private onPointerCancel = (ev: PointerEvent): void => {
+    this.activePointers.delete(ev.pointerId);
+    if (this.activePointers.size === 0) this.multiTouchUsed = false;
+  };
+
   private onPointerMove = (ev: PointerEvent): void => {
-    if (!this.started || this.animating || this.gameOver || this.replaying) {
+    if (ev.pointerType !== 'mouse' || this.animating || this.gameOver || this.replaying) {
       this.board.setHover(null);
       return;
     }
@@ -397,46 +487,48 @@ class GraniteEmpireGame {
   };
 
   private onPointerUp = (ev: PointerEvent): void => {
-    if (ev.button !== 0) return;
-    if (this.pointerDownPos.distanceTo(new THREE.Vector2(ev.clientX, ev.clientY)) > 8) return;
-    if (!this.started || this.gameOver || this.animating || this.aiThinking || this.replaying) return;
+    this.activePointers.delete(ev.pointerId);
+    const wasMulti = this.multiTouchUsed;
+    if (this.activePointers.size === 0) this.multiTouchUsed = false;
+    if (wasMulti) return;
+
+    // Only filter mouse button — touch pointerup can report button === -1 on mobile WebKit/WebView!
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+
+    const slop = ev.pointerType === 'mouse' ? 10 : 22;
+    if (this.pointerDownPos.distanceTo(new THREE.Vector2(ev.clientX, ev.clientY)) > slop) return;
+    if (this.gameOver || this.animating || this.aiThinking || this.replaying) return;
     if (this.config.vsAi && this.chess.turn() !== this.config.playerColor) return;
 
     const sq = this.pickSquare(ev.clientX, ev.clientY);
     if (!sq) {
-      this.selectedSq = null;
-      this.legalFromSelected = [];
-      this.refreshBoardMarkers();
+      this.setSelectedSquare(null, []);
       return;
     }
 
-    // Check if clicking a legal move destination
     const matchMoves = this.legalFromSelected.filter((m) => m.to === sq);
     if (matchMoves.length > 0 && this.selectedSq) {
+      const fromSq = this.selectedSq;
       const isPromo = matchMoves.some((m) => Boolean(m.promotion));
       if (isPromo) {
         void (async () => {
           const choice = await this.ui.promptPromotion();
-          if (!choice || !this.selectedSq) return;
-          await this.executeMove(this.selectedSq, sq, choice, false);
+          if (!choice) return;
+          await this.executeMove(fromSq, sq, choice, false);
         })();
       } else {
-        void this.executeMove(this.selectedSq, sq, undefined, false);
+        void this.executeMove(fromSq, sq, undefined, false);
       }
       return;
     }
 
-    // Otherwise select own piece
     const cell = this.chess.get(sq as Square);
     if (cell && cell.color === this.chess.turn()) {
-      this.audio.play('click', 0.45, 0.08);
-      this.selectedSq = sq;
-      this.legalFromSelected = this.chess.moves({ square: sq as Square, verbose: true });
+      this.audio.play('click', 0.48, 0.08);
+      this.setSelectedSquare(sq, this.chess.moves({ square: sq as Square, verbose: true }));
     } else {
-      this.selectedSq = null;
-      this.legalFromSelected = [];
+      this.setSelectedSquare(null, []);
     }
-    this.refreshBoardMarkers();
   };
 
   private async executeMove(
@@ -454,8 +546,7 @@ class GraniteEmpireGame {
 
     const gen = this.combat.getGeneration();
     this.animating = true;
-    this.selectedSq = null;
-    this.legalFromSelected = [];
+    this.setSelectedSquare(null, []);
 
     this.history.push({
       from: move.from,
@@ -476,6 +567,7 @@ class GraniteEmpireGame {
     const victim = move.captured ? this.rigs.get(captureSq) : undefined;
 
     if (attacker) {
+      attacker.root.position.y = 0;
       this.rigs.delete(move.from);
       if (victim) this.rigs.delete(captureSq);
       attacker.square = move.to;
@@ -506,7 +598,6 @@ class GraniteEmpireGame {
 
     if (this.combat.getGeneration() !== gen) return;
 
-    // Handle castling rook slide
     const castle = getCastlingRookSquares(move);
     if (castle) {
       const rook = this.rigs.get(castle.from);
@@ -521,7 +612,6 @@ class GraniteEmpireGame {
 
     if (this.combat.getGeneration() !== gen) return;
 
-    // Handle promotion swap
     if (move.promotion) {
       const oldPawn = this.rigs.get(move.to);
       if (oldPawn) {
@@ -544,7 +634,10 @@ class GraniteEmpireGame {
 
     if (fastReplay) return;
 
-    // End-of-game & Check checks
+    if (!this.config.vsAi && this.config.autoFlip) {
+      this.camRig.applyPreset(this.camRig.getPreset(), this.chess.turn(), false);
+    }
+
     if (this.chess.isCheckmate()) {
       this.gameOver = true;
       const loserColor = this.chess.turn();
@@ -557,8 +650,8 @@ class GraniteEmpireGame {
         this.animating = false;
       }
       if (this.combat.getGeneration() !== gen) return;
-      const winnerName = move.color === 'w' ? 'White' : 'Black';
-      this.ui.showGameOver('Checkmate!', `${winnerName} conquers the Granite Empire.`, true, true);
+      const winnerName = move.color === 'w' ? 'Chola Empire' : 'Pandiyan Empire';
+      this.ui.showGameOver('Checkmate!', `${winnerName} claims the temple throne.`, true, true);
       this.syncHud();
       return;
     }
@@ -600,7 +693,7 @@ class GraniteEmpireGame {
     this.chess.reset();
     this.history = [];
     this.rebuildBoardPieces();
-    this.camRig.applyPreset('tactical', this.config.playerColor, false);
+    this.camRig.applyPreset(this.camRig.getPreset(), this.getCameraSide(), false);
 
     for (let i = 0; i < savedMoves.length; i++) {
       while (this.replayPaused && this.replayToken === token) {
@@ -673,7 +766,7 @@ class GraniteEmpireGame {
 
   dispose(): void {
     cancelAnimationFrame(this.rafId);
-    this.aiWorker.terminate();
+    this.aiWorker?.terminate();
   }
 }
 

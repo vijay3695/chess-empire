@@ -9,11 +9,12 @@ import type {
 
 const GLYPH_W: Record<PieceType, string> = { p: '♙', n: '♘', b: '♗', r: '♖', q: '♕', k: '♔' };
 const GLYPH_B: Record<PieceType, string> = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚' };
+const STORAGE_KEY = 'chola_pandiyan_chess_cfg_v1';
 
 export interface UiHandlers {
   onStartNewGame(config: GameConfig): void;
   onConfigLiveChange(config: GameConfig): void;
-  onResume(): void;
+  onCameraSelect(preset: CameraPreset): void;
   onResign(): void;
   onUndo(): void;
   onCycleCamera(): CameraPreset;
@@ -30,19 +31,26 @@ export class UiController {
   private readonly capturedB = this.el('captured-b');
   private readonly moveTicker = this.el('move-ticker');
   private readonly bannerAlert = this.el('banner-alert');
+  private readonly controlHint = this.el('control-hint');
   private readonly btnCam = this.el<HTMLButtonElement>('btn-cam');
   private readonly btnUndo = this.el<HTMLButtonElement>('btn-undo');
-  private readonly btnMenu = this.el<HTMLButtonElement>('btn-menu');
+  private readonly btnNewTop = this.el<HTMLButtonElement>('btn-new-top');
+  private readonly btnSettings = this.el<HTMLButtonElement>('btn-settings');
   private readonly btnMute = this.el<HTMLButtonElement>('btn-mute');
 
-  private readonly modalMenu = this.el('modal-menu');
+  private readonly modalSettings = this.el('modal-settings');
+  private readonly btnSettingsX = this.el<HTMLButtonElement>('btn-settings-x');
   private readonly optMode = this.el<HTMLSelectElement>('opt-mode');
   private readonly optColor = this.el<HTMLSelectElement>('opt-color');
   private readonly optDifficulty = this.el<HTMLSelectElement>('opt-difficulty');
+  private readonly optCamera = this.el<HTMLSelectElement>('opt-camera');
   private readonly optQuality = this.el<HTMLSelectElement>('opt-quality');
   private readonly optCinematic = this.el<HTMLInputElement>('opt-cinematic');
+  private readonly optAutoFlip = this.el<HTMLInputElement>('opt-autoflip');
   private readonly optMusic = this.el<HTMLInputElement>('opt-music');
   private readonly optVolume = this.el<HTMLInputElement>('opt-volume');
+  private readonly optVolumeVal = this.el('opt-volume-val');
+  private readonly btnReplayMenu = this.el<HTMLButtonElement>('btn-replay-menu');
   private readonly btnResume = this.el<HTMLButtonElement>('btn-resume');
   private readonly btnResign = this.el<HTMLButtonElement>('btn-resign');
   private readonly btnStart = this.el<HTMLButtonElement>('btn-start');
@@ -70,41 +78,66 @@ export class UiController {
   private promoResolver: ((p: PieceType | null) => void) | null = null;
 
   constructor(private readonly handlers: UiHandlers) {
+    this.restoreSavedConfig();
+
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this.controlHint.textContent = isTouch
+      ? 'Tap piece & tile to move  •  Drag to orbit  •  Pinch to zoom'
+      : 'Click piece & tile to move  •  Drag to orbit  •  Scroll to zoom  •  Settings anytime';
+
     this.btnCam.addEventListener('click', () => {
       const preset = this.handlers.onCycleCamera();
-      this.btnCam.textContent =
-        preset === 'tactical' ? 'Camera' : preset === 'top' ? 'Top View' : 'Free Cam';
+      this.syncCameraLabel(preset);
     });
     this.btnUndo.addEventListener('click', () => this.handlers.onUndo());
-    this.btnMenu.addEventListener('click', () => this.showMenu(true, true));
+    this.btnNewTop.addEventListener('click', () => this.handlers.onStartNewGame(this.readConfig()));
+    this.btnSettings.addEventListener('click', () => this.showSettings(true));
+    this.btnSettingsX.addEventListener('click', () => this.hideSettings());
+    this.btnResume.addEventListener('click', () => this.hideSettings());
+    this.modalSettings.addEventListener('click', (ev) => {
+      if (ev.target === this.modalSettings) this.hideSettings();
+    });
+
     this.btnMute.addEventListener('click', () => {
       const muted = this.handlers.onToggleMute();
       this.btnMute.textContent = muted ? 'Sound: Off' : 'Sound: On';
     });
 
     this.btnStart.addEventListener('click', () => {
-      this.modalMenu.classList.add('hidden');
-      this.handlers.onStartNewGame(this.readConfig());
-    });
-    this.btnResume.addEventListener('click', () => {
-      this.modalMenu.classList.add('hidden');
-      this.handlers.onResume();
+      const cfg = this.readConfig();
+      this.saveConfig(cfg);
+      this.hideSettings();
+      this.handlers.onStartNewGame(cfg);
     });
     this.btnResign.addEventListener('click', () => {
-      this.modalMenu.classList.add('hidden');
+      this.hideSettings();
       this.handlers.onResign();
     });
+    this.btnReplayMenu.addEventListener('click', () => {
+      this.hideSettings();
+      this.handlers.onReplayStart();
+    });
 
-    const emitLive = () => this.handlers.onConfigLiveChange(this.readConfig());
+    const emitLive = () => {
+      const cfg = this.readConfig();
+      this.optVolumeVal.textContent = `${Math.round(cfg.masterVolume * 100)}%`;
+      this.saveConfig(cfg);
+      this.handlers.onConfigLiveChange(cfg);
+    };
     this.optQuality.addEventListener('change', emitLive);
     this.optCinematic.addEventListener('change', emitLive);
+    this.optAutoFlip.addEventListener('change', emitLive);
     this.optMusic.addEventListener('change', emitLive);
     this.optVolume.addEventListener('input', emitLive);
+    this.optCamera.addEventListener('change', () => {
+      const preset = this.optCamera.value as CameraPreset;
+      this.syncCameraLabel(preset);
+      this.handlers.onCameraSelect(preset);
+    });
 
     this.modalPromo.querySelectorAll<HTMLButtonElement>('.promo-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const p = btn.dataset.promo as PieceType;
-        this.resolvePromo(p);
+        this.resolvePromo(btn.dataset.promo as PieceType);
       });
     });
     this.btnPromoCancel.addEventListener('click', () => this.resolvePromo(null));
@@ -135,51 +168,90 @@ export class UiController {
     return node as T;
   }
 
+  private saveConfig(cfg: GameConfig): void {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+    } catch {
+      // Ignore storage errors in private browsing
+    }
+  }
+
+  private restoreSavedConfig(): void {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const cfg = JSON.parse(raw) as Partial<GameConfig>;
+      if (typeof cfg.vsAi === 'boolean') this.optMode.value = cfg.vsAi ? 'ai' : 'local';
+      if (cfg.playerColor === 'w' || cfg.playerColor === 'b') this.optColor.value = cfg.playerColor;
+      if (cfg.difficulty !== undefined) this.optDifficulty.value = String(cfg.difficulty);
+      if (cfg.quality !== undefined) this.optQuality.value = String(cfg.quality);
+      if (typeof cfg.cinematic === 'boolean') this.optCinematic.checked = cfg.cinematic;
+      if (typeof cfg.autoFlip === 'boolean') this.optAutoFlip.checked = cfg.autoFlip;
+      if (typeof cfg.musicEnabled === 'boolean') this.optMusic.checked = cfg.musicEnabled;
+      if (typeof cfg.masterVolume === 'number') {
+        const pct = Math.max(0, Math.min(100, Math.round(cfg.masterVolume * 100)));
+        this.optVolume.value = String(pct);
+        this.optVolumeVal.textContent = `${pct}%`;
+      }
+    } catch {
+      // Ignore corrupt saved settings
+    }
+  }
+
   readConfig(): GameConfig {
     return {
       vsAi: this.optMode.value === 'ai',
       playerColor: this.optColor.value as PieceColor,
       difficulty: parseInt(this.optDifficulty.value, 10) as AiDifficulty,
       cinematic: this.optCinematic.checked,
+      autoFlip: this.optAutoFlip.checked,
       quality: parseInt(this.optQuality.value, 10) as GraphicsQuality,
       musicEnabled: this.optMusic.checked,
       masterVolume: parseInt(this.optVolume.value, 10) / 100,
     };
   }
 
+  syncCameraLabel(preset: CameraPreset): void {
+    this.optCamera.value = preset;
+    this.btnCam.textContent =
+      preset === 'tactical'
+        ? 'Camera'
+        : preset === 'top'
+          ? 'Top View'
+          : preset === 'cinematic'
+            ? 'Cinematic'
+            : 'Free Cam';
+  }
+
   setLoading(pct: number, status: string, done = false): void {
     this.loadingFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
     this.loadingStatus.textContent = status;
-    if (done) {
-      this.loadingOverlay.classList.add('hidden');
-    } else {
-      this.loadingOverlay.classList.remove('hidden');
-    }
+    this.loadingOverlay.classList.toggle('hidden', done);
   }
 
-  showMenu(inGame: boolean, canResign: boolean): void {
-    this.btnResume.classList.toggle('hidden', !inGame);
-    this.btnResign.classList.toggle('hidden', !canResign);
-    this.modalMenu.classList.remove('hidden');
+  showSettings(canResign = true, canReplay = false): void {
+    this.btnResign.disabled = !canResign;
+    this.btnReplayMenu.disabled = !canReplay;
+    this.modalSettings.classList.remove('hidden');
   }
 
-  hideMenu(): void {
-    this.modalMenu.classList.add('hidden');
+  setMenuActionsEnabled(canResign: boolean, canReplay: boolean): void {
+    this.btnResign.disabled = !canResign;
+    this.btnReplayMenu.disabled = !canReplay;
+  }
+
+  hideSettings(): void {
+    this.modalSettings.classList.add('hidden');
   }
 
   hideGameOver(): void {
     this.modalGameOver.classList.add('hidden');
   }
 
-  setTurn(turn: PieceColor, thinking: boolean, vsAi: boolean, playerColor: PieceColor): void {
+  setTurn(turn: PieceColor, thinking: boolean): void {
     this.turnSwatch.className = `swatch swatch-${turn}`;
-    if (thinking) {
-      this.turnText.textContent = `${turn === 'w' ? 'White' : 'Black'} AI thinking…`;
-    } else if (vsAi && turn !== playerColor) {
-      this.turnText.textContent = `${turn === 'w' ? 'White' : 'Black'} to move`;
-    } else {
-      this.turnText.textContent = `${turn === 'w' ? 'White' : 'Black'} to move`;
-    }
+    const empire = turn === 'w' ? 'Chola' : 'Pandiyan';
+    this.turnText.textContent = thinking ? `${empire} AI thinking…` : `${empire} to move`;
   }
 
   setUndoEnabled(enabled: boolean): void {
@@ -195,17 +267,19 @@ export class UiController {
     this.capturedB.textContent = blackCaptured.map((t) => GLYPH_W[t]).join('') || '—';
   }
 
-  showBanner(text: string, kind: 'check' | 'info' | 'win' = 'info', ms = 2200): void {
+  showBanner(text: string, kind: 'check' | 'info' | 'win' | 'error' = 'info', ms = 2200): void {
     if (this.bannerTimer !== null) {
       window.clearTimeout(this.bannerTimer);
       this.bannerTimer = null;
     }
     this.bannerAlert.textContent = text;
     this.bannerAlert.className = `event-banner ${kind}`;
-    this.bannerTimer = window.setTimeout(() => {
-      this.bannerAlert.classList.add('hidden');
-      this.bannerTimer = null;
-    }, ms);
+    if (ms > 0) {
+      this.bannerTimer = window.setTimeout(() => {
+        this.bannerAlert.classList.add('hidden');
+        this.bannerTimer = null;
+      }, ms);
+    }
   }
 
   promptPromotion(): Promise<PieceType | null> {

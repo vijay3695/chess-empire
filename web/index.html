@@ -3,43 +3,47 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Granite Empire Chess — 3D Royal Battlefield</title>
-    <meta name="description" content="Play Granite Empire Chess in 3D with sculpted warriors, warhorses, war elephants, chariots, cinematic combat, checkmate arrow volleys, and zero-lag Web Worker AI." />
+    <title>Chola vs Pandiyan — 3D Royal Empire Chess</title>
+    <meta name="description" content="Play 3D Chola vs Pandiyan royal chess with towering war elephants, horse-drawn chariots, cavalry knights, cinematic combat, checkmate arrow volleys, and full settings on mobile and desktop." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
   <body>
     <div id="app">
-      <canvas id="game-canvas" aria-label="Granite Empire 3D Chessboard"></canvas>
+      <canvas id="game-canvas" aria-label="Chola vs Pandiyan 3D Chessboard"></canvas>
 
-      <!-- Minimal Top Bar -->
+      <!-- Always-accessible Top Royal HUD -->
       <header id="hud-top" class="hud-bar">
         <div class="brand-cluster">
-          <h1 class="brand-title">Granite Empire</h1>
+          <h1 class="brand-title">Chola × Pandiyan</h1>
           <div id="turn-indicator" class="turn-status" aria-live="polite">
             <span id="turn-swatch" class="swatch swatch-w"></span>
-            <span id="turn-text">White to move</span>
+            <span id="turn-text">Chola to move</span>
           </div>
         </div>
 
-        <div class="hud-actions">
-          <button id="btn-cam" class="hud-btn" type="button" title="Cycle Camera">Camera</button>
+        <nav class="hud-actions" aria-label="Game controls">
+          <button id="btn-cam" class="hud-btn" type="button" title="Cycle Camera View">Camera</button>
           <button id="btn-undo" class="hud-btn" type="button" title="Undo Move">Undo</button>
-          <button id="btn-menu" class="hud-btn" type="button" title="Game Menu">Menu</button>
-        </div>
+          <button id="btn-new-top" class="hud-btn" type="button" title="Start New Battle">New</button>
+          <button id="btn-settings" class="hud-btn hud-btn-gold" type="button" title="Open Settings &amp; Match Setup">Settings</button>
+        </nav>
       </header>
 
-      <!-- Compact Check / Event Banner -->
+      <!-- Compact Check / Event / Error Banner -->
       <div id="banner-alert" class="event-banner hidden" role="status" aria-live="assertive"></div>
+
+      <!-- Subtle Control Hint (auto-updates mobile vs desktop) -->
+      <div id="control-hint" class="control-hint"></div>
 
       <!-- Bottom Status Dock -->
       <footer id="hud-bottom" class="hud-dock">
         <div class="captured-row">
           <span class="captured-label">Captured</span>
-          <span id="captured-w" class="captured-list" aria-label="White captured pieces"></span>
+          <span id="captured-w" class="captured-list" aria-label="Chola captured pieces"></span>
           <span class="dock-sep">•</span>
-          <span id="captured-b" class="captured-list" aria-label="Black captured pieces"></span>
+          <span id="captured-b" class="captured-list" aria-label="Pandiyan captured pieces"></span>
         </div>
         <div class="dock-right">
           <span id="move-ticker" class="move-ticker">Ready</span>
@@ -47,25 +51,30 @@
         </div>
       </footer>
 
-      <!-- Start / Settings Menu Modal -->
-      <section id="modal-menu" class="modal-backdrop">
+      <!-- Full Settings & Match Setup Page (Non-blocking on load, scrollable on mobile!) -->
+      <section id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="modal-panel">
-          <h2 class="modal-title">Granite Empire Chess</h2>
-          <p class="modal-subtitle">3D royal warfare on crisp marble &amp; obsidian. Zero-freeze AI runs in a background Web Worker.</p>
+          <div class="modal-head">
+            <div>
+              <h2 id="settings-title" class="modal-title">Royal Settings</h2>
+              <p class="modal-subtitle">Customize your Chola vs Pandiyan battle. Audio, camera, and quality update live immediately.</p>
+            </div>
+            <button id="btn-settings-x" class="btn-close" type="button" aria-label="Close Settings">✕</button>
+          </div>
 
           <div class="field-grid">
             <label class="field">
-              <span>Mode</span>
+              <span>Match Mode</span>
               <select id="opt-mode">
                 <option value="ai" selected>Play vs AI</option>
                 <option value="local">Local 2-Player</option>
               </select>
             </label>
             <label class="field">
-              <span>Your Side</span>
+              <span>Your Empire</span>
               <select id="opt-color">
-                <option value="w" selected>White</option>
-                <option value="b">Black</option>
+                <option value="w" selected>Chola (White / Gold)</option>
+                <option value="b">Pandiyan (Black / Brass)</option>
               </select>
             </label>
             <label class="field">
@@ -78,11 +87,20 @@
               </select>
             </label>
             <label class="field">
-              <span>Graphics</span>
+              <span>Camera View</span>
+              <select id="opt-camera">
+                <option value="tactical" selected>Tactical</option>
+                <option value="top">Top Down</option>
+                <option value="cinematic">Cinematic Angle</option>
+                <option value="free">Free Orbit</option>
+              </select>
+            </label>
+            <label class="field field-full">
+              <span>Graphics Quality</span>
               <select id="opt-quality">
-                <option value="0">Fast</option>
+                <option value="0">Fast (Best for older phones)</option>
                 <option value="1" selected>Balanced</option>
-                <option value="2">High</option>
+                <option value="2">High (2048px shadows)</option>
               </select>
             </label>
           </div>
@@ -90,11 +108,15 @@
           <div class="toggle-row">
             <label class="check-label">
               <input id="opt-cinematic" type="checkbox" checked />
-              <span>Cinematic Combat &amp; Camera</span>
+              <span>Cinematic Combat Camera</span>
+            </label>
+            <label class="check-label">
+              <input id="opt-autoflip" type="checkbox" />
+              <span>Auto-Flip Camera (2-Player)</span>
             </label>
             <label class="check-label">
               <input id="opt-music" type="checkbox" checked />
-              <span>Battle Music</span>
+              <span>Royal Battle Music</span>
             </label>
           </div>
 
@@ -102,27 +124,29 @@
             <label class="range-field">
               <span>Master Volume</span>
               <input id="opt-volume" type="range" min="0" max="100" value="80" />
+              <span id="opt-volume-val" class="range-val">80%</span>
             </label>
           </div>
 
           <div class="modal-actions">
-            <button id="btn-resume" class="btn-secondary hidden" type="button">Resume</button>
-            <button id="btn-resign" class="btn-danger hidden" type="button">Resign</button>
-            <button id="btn-start" class="btn-primary" type="button">New Battle</button>
+            <button id="btn-replay-menu" class="btn-secondary" type="button">Replay</button>
+            <button id="btn-resign" class="btn-danger" type="button">Resign</button>
+            <button id="btn-resume" class="btn-secondary" type="button">Close</button>
+            <button id="btn-start" class="btn-primary" type="button">Apply &amp; New Battle</button>
           </div>
         </div>
       </section>
 
       <!-- Promotion Modal -->
-      <section id="modal-promo" class="modal-backdrop hidden">
+      <section id="modal-promo" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal-panel modal-sm">
-          <h2 class="modal-title">Promote Pawn</h2>
-          <p class="modal-subtitle">Choose your champion:</p>
+          <h2 class="modal-title">Promote Warrior</h2>
+          <p class="modal-subtitle">Choose your royal champion:</p>
           <div class="promo-grid">
-            <button class="promo-btn" data-promo="q" type="button">♕ Queen</button>
-            <button class="promo-btn" data-promo="r" type="button">♖ Chariot</button>
-            <button class="promo-btn" data-promo="b" type="button">♗ Elephant</button>
-            <button class="promo-btn" data-promo="n" type="button">♘ Knight</button>
+            <button class="promo-btn" data-promo="q" type="button">♕ Empress</button>
+            <button class="promo-btn" data-promo="r" type="button">♖ War Chariot</button>
+            <button class="promo-btn" data-promo="b" type="button">♗ War Elephant</button>
+            <button class="promo-btn" data-promo="n" type="button">♘ Cavalry</button>
           </div>
           <div class="modal-actions">
             <button id="btn-promo-cancel" class="btn-secondary" type="button">Cancel</button>
@@ -131,10 +155,10 @@
       </section>
 
       <!-- Game Over / Draw Modal -->
-      <section id="modal-gameover" class="modal-backdrop hidden">
+      <section id="modal-gameover" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="modal-panel modal-sm">
           <h2 id="gameover-title" class="modal-title">Checkmate</h2>
-          <p id="gameover-desc" class="modal-subtitle">Victory on the granite battlefield.</p>
+          <p id="gameover-desc" class="modal-subtitle">Victory in the royal courtyard.</p>
           <div class="modal-actions">
             <button id="btn-gameover-undo" class="btn-secondary" type="button">Undo</button>
             <button id="btn-gameover-replay" class="btn-secondary" type="button">Replay</button>
@@ -153,8 +177,8 @@
       <!-- Loading Curtain -->
       <div id="loading-overlay" class="loading-overlay">
         <div class="loading-box">
-          <div class="loading-title">Granite Empire Chess</div>
-          <div id="loading-status" class="loading-status">Summoning armies…</div>
+          <div class="loading-title">Chola × Pandiyan</div>
+          <div id="loading-status" class="loading-status">Summoning royal armies…</div>
           <div class="loading-bar"><div id="loading-fill" class="loading-fill"></div></div>
         </div>
       </div>

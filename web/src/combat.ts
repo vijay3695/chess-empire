@@ -433,8 +433,8 @@ export class CombatDirector {
 
     const s1From = attacker.getHitPoint(1.55).addScaledVector(toTarget, 0.55);
     const sidePerp = new THREE.Vector3(-toTarget.z, 0, toTarget.x);
-    const s1To = targetPos.clone().add(new THREE.Vector3(0, 1.52, 0)).addScaledVector(sidePerp, 0.32).addScaledVector(toTarget, -0.45);
-    const s1Promise = this.fx.flySpear(s1From, s1To, spearMats, attacker.type === 'n' ? 0.28 : 0.32, attacker.type === 'n' ? 1.1 : 0.72);
+    const s1To = targetPos.clone().add(new THREE.Vector3(0, 1.96, 0)).addScaledVector(sidePerp, 0.36).addScaledVector(toTarget, -0.45);
+    const s1Promise = this.fx.flySpear(s1From, s1To, spearMats, attacker.type === 'n' ? 0.28 : 0.32, attacker.type === 'n' ? 1.2 : 0.85);
 
     // If Knight, rear and drive forward; others follow through throw
     await this.tween(0.22, (t) => {
@@ -477,7 +477,7 @@ export class CombatDirector {
     // ─── STRIKE #2: FATAL SPEAR (Knight leaps mid-air; others hurl/thrust spear #2!) ───
     this.audio.playSpearThrow();
     const s2From = attacker.getHitPoint(1.62).addScaledVector(toTarget, 0.55);
-    const s2To = targetPos.clone().add(new THREE.Vector3(0, 1.38, 0)).addScaledVector(sidePerp, -0.26).addScaledVector(toTarget, -0.35);
+    const s2To = targetPos.clone().add(new THREE.Vector3(0, 1.76, 0)).addScaledVector(sidePerp, -0.32).addScaledVector(toTarget, -0.38);
 
     let spear2: THREE.Group;
     if (attacker.type === 'n') {

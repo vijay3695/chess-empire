@@ -173,57 +173,119 @@ export class TempleBoard {
       }
     }
 
-    // Surround temple colonnade, corner braziers & banners
-    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x867a68, roughness: 0.82, metalness: 0.04 });
-    for (const sideX of [-13.5, 13.5]) {
+    // Surround Dravidian mandapa colonnade (Chola vs Pandiyan temple courtyard)
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x87765e, roughness: 0.84, metalness: 0.04 });
+    const carveMat = new THREE.MeshStandardMaterial({ color: 0x6f5e48, roughness: 0.86, metalness: 0.05 });
+    for (const sideX of [-13.6, 13.6]) {
       for (let z = -12; z <= 12; z += 8) {
-        const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 1.5), pillarMat);
-        base.position.set(sideX, -0.1, z);
+        const base = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.88, 1.65), carveMat);
+        base.position.set(sideX, -0.06, z);
         base.castShadow = true;
         base.receiveShadow = true;
         this.group.add(base);
 
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 6.2, 12), pillarMat);
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.92, 6.0, 0.92), pillarMat);
         shaft.position.set(sideX, 3.2, z);
         shaft.castShadow = true;
         shaft.receiveShadow = true;
         this.group.add(shaft);
 
-        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.45, 1.36), goldMat);
-        cap.position.set(sideX, 6.4, z);
+        const lotus = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.56, 0.45, 8), carveMat);
+        lotus.position.set(sideX, 6.25, z);
+        this.group.add(lotus);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.42, 1.56), goldMat);
+        cap.position.set(sideX, 6.62, z);
         this.group.add(cap);
       }
+      // Overhead stone mandapa lintel beam spanning columns
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.72, 26.8), carveMat);
+      lintel.position.set(sideX, 7.18, 0);
+      lintel.castShadow = true;
+      this.group.add(lintel);
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.22, 27.2), goldMat);
+      frieze.position.set(sideX, 7.62, 0);
+      this.group.add(frieze);
     }
 
-    // Corner fire braziers
-    const bowlMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2d, roughness: 0.65, metalness: 0.45 });
-    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffa63d });
-    for (const [bx, bz] of [[-10.2, -10.2], [10.2, -10.2], [-10.2, 10.2], [10.2, 10.2]]) {
-      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.44, 1.8, 10), pillarMat);
-      stand.position.set(bx, 0.6, bz);
+    // Twin stepped Dravidian GOPURAM temple towers flanking Chola (South +Z) & Pandiyan (North -Z) horizons!
+    const buildGopuram = (gz: number, accentHex: number) => {
+      const gop = new THREE.Group();
+      gop.position.set(0, -0.2, gz);
+      const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.72, metalness: 0.14 });
+      // Gateway base walls
+      for (const sx of [-4.6, 4.6]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 5.2, 4.2), carveMat);
+        pier.position.set(sx, 2.6, 0);
+        pier.receiveShadow = true;
+        gop.add(pier);
+      }
+      // Stepped pyramidal vimana/gopuram tiers
+      const tiers = [
+        [13.4, 1.9, 4.8, 5.8],
+        [11.2, 1.8, 4.3, 7.6],
+        [9.0, 1.65, 3.8, 9.3],
+        [7.0, 1.5, 3.3, 10.85],
+        [5.2, 1.35, 2.8, 12.25],
+        [3.6, 1.15, 2.3, 13.5],
+      ];
+      for (let i = 0; i < tiers.length; i++) {
+        const [tw, th, td, ty] = tiers[i];
+        const tier = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), i % 2 === 0 ? pillarMat : accentMat);
+        tier.position.set(0, ty, 0);
+        gop.add(tier);
+        const rim = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.35, 0.24, td + 0.35), goldMat);
+        rim.position.set(0, ty + th * 0.5, 0);
+        gop.add(rim);
+      }
+      // Barrel-vaulted shikhara roof & 5 golden kalasam finials
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, 3.8, 10), goldMat);
+      roof.rotation.z = Math.PI * 0.5;
+      roof.position.set(0, 14.8, 0);
+      gop.add(roof);
+      for (let k = -2; k <= 2; k++) {
+        const fin = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.72, 8), goldMat);
+        fin.position.set(k * 0.78, 16.0, 0);
+        gop.add(fin);
+      }
+      this.group.add(gop);
+    };
+    buildGopuram(-27.5, 0x5c362c); // Pandiyan North temple tower
+    buildGopuram( 27.5, 0x8f6239); // Chola South temple tower
+
+    // Standing brass temple oil lamps (kuththu vilakku / braziers)
+    const bowlMat = new THREE.MeshStandardMaterial({ color: 0x8f6729, roughness: 0.44, metalness: 0.72 });
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffaa40 });
+    for (const [bx, bz] of [[-10.4, -10.4], [10.4, -10.4], [-10.4, 10.4], [10.4, 10.4]]) {
+      const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.72, 0.45, 10), carveMat);
+      ped.position.set(bx, -0.02, bz);
+      this.group.add(ped);
+
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 1.95, 10), bowlMat);
+      stand.position.set(bx, 1.0, bz);
       stand.castShadow = true;
       this.group.add(stand);
 
-      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.34, 0.38, 12), bowlMat);
-      bowl.position.set(bx, 1.68, bz);
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.28, 0.34, 12), bowlMat);
+      bowl.position.set(bx, 2.02, bz);
       this.group.add(bowl);
 
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.85, 8), flameMat);
-      flame.position.set(bx, 2.22, bz);
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.30, 0.88, 8), flameMat);
+      flame.position.set(bx, 2.55, bz);
       this.flames.push(flame);
       this.group.add(flame);
     }
 
-    // Courtyard tiger banners
+    // Courtyard royal standards: Chola Tiger (South/White) vs Pandiyan Twin-Fish (North/Black)
     const wBanMat = new THREE.MeshStandardMaterial({
       map: loader.load('./assets/textures/banner_white_tiger.jpg'),
-      color: 0xc2bcb0,
+      color: 0xc8c0b2,
       roughness: 0.82,
       side: THREE.DoubleSide,
     });
     const bBanMat = new THREE.MeshStandardMaterial({
-      map: loader.load('./assets/textures/banner_black_tiger.jpg'),
-      color: 0xcecac4,
+      map: loader.load('./assets/textures/banner_pandiyan_fish.jpg'),
+      color: 0xd8d4cc,
       roughness: 0.82,
       side: THREE.DoubleSide,
     });
@@ -235,11 +297,14 @@ export class TempleBoard {
       [11.8, -6.2, false],
     ];
     for (const [bx, bz, isW] of banDefs) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 6.8, 8), poleMat);
-      pole.position.set(bx, 3.1, bz);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 7.2, 8), poleMat);
+      pole.position.set(bx, 3.3, bz);
       this.group.add(pole);
-      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.6, 1, 5), isW ? wBanMat : bBanMat);
-      cloth.position.set(bx, 4.9, bz + (isW ? -0.06 : 0.06));
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 6), goldMat);
+      finial.position.set(bx, 6.95, bz);
+      this.group.add(finial);
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 2.8, 1, 5), isW ? wBanMat : bBanMat);
+      cloth.position.set(bx, 5.2, bz + (isW ? -0.06 : 0.06));
       cloth.rotation.y = Math.PI * 0.5;
       this.banners.push(cloth);
       this.group.add(cloth);

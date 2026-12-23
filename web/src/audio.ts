@@ -36,20 +36,31 @@ export class AudioEngine {
     this.victoryEl = new Audio('./assets/audio/victory_fanfare.ogg');
     this.victoryEl.preload = 'auto';
 
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
 
-    const entries = Object.entries(SFX_FILES);
-    await Promise.allSettled(
-      entries.map(async ([key, url]) => {
-        const res = await fetch(url);
-        if (!res.ok) return;
-        const arr = await res.arrayBuffer();
-        const buf = await ctx.decodeAudioData(arr);
-        this.buffers.set(key, buf);
-      })
-    );
-    this.applyVolumes();
+      const decodeTask = Promise.allSettled(
+        Object.entries(SFX_FILES).map(async ([key, url]) => {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const arr = await res.arrayBuffer();
+            const buf = await ctx.decodeAudioData(arr);
+            this.buffers.set(key, buf);
+          } catch {
+            // Skip any SFX clip that fails to decode on this device
+          }
+        })
+      );
+      await Promise.race([
+        decodeTask,
+        new Promise<void>((resolve) => window.setTimeout(resolve, 4000)),
+      ]);
+      this.applyVolumes();
+    } catch {
+      // Never block game startup on audio errors
+    }
   }
 
   private ensureContext(): AudioContext | null {
