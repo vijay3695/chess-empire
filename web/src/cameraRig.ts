@@ -20,7 +20,7 @@ export class CameraRig {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.07;
     this.controls.minDistance = 4.2;
-    this.controls.maxDistance = 30;
+    this.controls.maxDistance = 52;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.target.set(0, 0.6, 0);
 
@@ -51,21 +51,25 @@ export class CameraRig {
     this.side = side;
     this.focusActive = false;
     const sgn = side === 'w' ? 1 : -1;
+    const aspect = this.camera.aspect || 1;
+    // Widen camera distance on portrait phones so files a..h (including both chariots) are never cropped!
+    const portraitScale = aspect < 1 ? Math.min(2.15, 1.02 / aspect * 0.92) : 1.0;
     let p: THREE.Vector3;
     let t: THREE.Vector3;
 
     if (preset === 'top') {
-      p = new THREE.Vector3(0, 22.8, 0.9 * sgn);
+      p = new THREE.Vector3(0, 23.0 * portraitScale, 0.9 * sgn);
       t = new THREE.Vector3(0, 0, 0);
     } else if (preset === 'cinematic') {
-      p = new THREE.Vector3(9.5 * sgn, 8.8, 15.8 * sgn);
-      t = new THREE.Vector3(0, 1.1, -0.8 * sgn);
+      p = new THREE.Vector3(9.5 * sgn * Math.max(1, portraitScale * 0.8), 8.2 * portraitScale * 0.85, 16.5 * sgn * portraitScale * 0.92);
+      t = new THREE.Vector3(0, 1.2, -0.8 * sgn);
     } else if (preset === 'free') {
-      p = new THREE.Vector3(12.2 * sgn, 11.8, 14.5 * sgn);
+      p = new THREE.Vector3(12.2 * sgn * Math.max(1, portraitScale * 0.85), 11.8 * portraitScale * 0.9, 14.5 * sgn * portraitScale * 0.92);
       t = new THREE.Vector3(0, 0.8, 0);
     } else {
-      p = new THREE.Vector3(0, 13.8, 17.6 * sgn);
-      t = new THREE.Vector3(0, 0.6, -0.4 * sgn);
+      // Tactical view slightly lower/wider so both armies AND stepped Dravidian Gopuram towers read heroically
+      p = new THREE.Vector3(0, (aspect < 1 ? 14.5 : 12.6) * portraitScale * 0.96, 18.6 * sgn * portraitScale);
+      t = new THREE.Vector3(0, 0.9, -0.8 * sgn);
     }
 
     if (immediate) {

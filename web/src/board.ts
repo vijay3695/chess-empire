@@ -52,6 +52,8 @@ export class TempleBoard {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly banners: THREE.Mesh[] = [];
   private readonly flames: THREE.Mesh[] = [];
+  private gopNorth: THREE.Group | null = null;
+  private gopSouth: THREE.Group | null = null;
   private readonly selectedRing: THREE.Mesh;
   private readonly checkRing: THREE.Mesh;
   private readonly lastFromTile: THREE.Mesh;
@@ -249,9 +251,10 @@ export class TempleBoard {
         gop.add(fin);
       }
       this.group.add(gop);
+      return gop;
     };
-    buildGopuram(-27.5, 0x5c362c); // Pandiyan North temple tower
-    buildGopuram( 27.5, 0x8f6239); // Chola South temple tower
+    this.gopNorth = buildGopuram(-24.5, 0x5c362c); // Pandiyan North temple tower
+    this.gopSouth = buildGopuram( 24.5, 0x8f6239); // Chola South temple tower
 
     // Standing brass temple oil lamps (kuththu vilakku / braziers)
     const bowlMat = new THREE.MeshStandardMaterial({ color: 0x8f6729, roughness: 0.44, metalness: 0.72 });
@@ -303,9 +306,9 @@ export class TempleBoard {
       const finial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 6), goldMat);
       finial.position.set(bx, 6.95, bz);
       this.group.add(finial);
-      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 2.8, 1, 5), isW ? wBanMat : bBanMat);
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 2.9, 1, 5), isW ? wBanMat : bBanMat);
       cloth.position.set(bx, 5.2, bz + (isW ? -0.06 : 0.06));
-      cloth.rotation.y = Math.PI * 0.5;
+      cloth.rotation.y = bx < 0 ? 0.38 : -0.38;
       this.banners.push(cloth);
       this.group.add(cloth);
     }
@@ -384,8 +387,10 @@ export class TempleBoard {
     this.rimLight.intensity = q === 2 ? 0.44 : 0.36;
   }
 
-  update(dt: number): void {
+  update(dt: number, camZ = 0): void {
     this.elapsed += dt;
+    if (this.gopSouth) this.gopSouth.visible = camZ < 17;
+    if (this.gopNorth) this.gopNorth.visible = camZ > -17;
     for (let i = 0; i < this.flames.length; i++) {
       const f = this.flames[i];
       const s = 0.92 + Math.sin(this.elapsed * 9 + i * 1.7) * 0.14;

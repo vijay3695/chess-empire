@@ -202,18 +202,18 @@ body,
   pointer-events: auto;
 }
 
-/* Compact hint pill */
+/* Compact hint pill seated neatly between bottom dock panels (never covers rank 1!) */
 .control-hint {
   position: fixed;
-  bottom: calc(56px + env(safe-area-inset-bottom));
+  bottom: max(13px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(20, 16, 12, 0.68);
+  background: rgba(20, 16, 12, 0.72);
   border: 1px solid rgba(218, 178, 96, 0.24);
   color: #e6dac4;
   border-radius: 99px;
   padding: 5px 14px;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   white-space: nowrap;
   pointer-events: none;
   z-index: 15;

@@ -36,6 +36,8 @@ jobs:
       - name: Verify dist output and all 6 HQ GLBs
         run: |
           test -f dist/index.html
+          ls -lh dist/assets/*.css
+          grep -q '\.css' dist/index.html
           for m in pawn knight bishop rook queen king; do
             test -s "dist/assets/models/${m}.glb"
           done
