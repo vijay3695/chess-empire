@@ -90,10 +90,10 @@ export class PieceMaterials {
       });
 
     if (isW) {
-      // CHOLA EMPIRE — Warm Ivory Silk, Temple Bronze-Gold, Vermilion Crimson, White Royal Horse
-      map.set('Mat_Cloth', make(0xcdc4b4, 0.02, 0.84, { bump: this.bumpFabric, bumpScale: 0.014 }));
-      map.set('Mat_Armor', make(isRoyal ? 0xd2a44e : 0xc09242, 0.72, 0.30, { bump: this.bumpMetal, bumpScale: 0.008 }));
-      map.set('Mat_Trim', make(0xe2b656, 0.84, 0.24, { bump: this.bumpMetal, bumpScale: 0.006 }));
+      // CHOLA EMPIRE — Warm Ivory Silk, Rich Antique Temple Bronze, Vermilion Crimson, White Royal Horse
+      map.set('Mat_Cloth', make(0xd0c8b8, 0.02, 0.84, { bump: this.bumpFabric, bumpScale: 0.014 }));
+      map.set('Mat_Armor', make(isRoyal ? 0xb98d3f : 0xa67c34, 0.56, 0.36, { bump: this.bumpMetal, bumpScale: 0.010 }));
+      map.set('Mat_Trim', make(0xd2a44c, 0.76, 0.28, { bump: this.bumpMetal, bumpScale: 0.006 }));
       map.set('Mat_Skin', make(0xb27952, 0.0, 0.66, { bump: this.bumpSkin, bumpScale: 0.005 }));
       map.set('Mat_Metal', make(0xc8ced8, 0.88, 0.22, { bump: this.bumpMetal, bumpScale: 0.006 }));
       map.set('Mat_Accent', make(0x9e1f1c, 0.05, 0.74, { bump: this.bumpFabric, bumpScale: 0.014 }));

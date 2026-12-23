@@ -303,9 +303,9 @@ export class TempleBoard {
       const finial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 6), goldMat);
       finial.position.set(bx, 6.95, bz);
       this.group.add(finial);
-      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.65, 2.8, 1, 5), isW ? wBanMat : bBanMat);
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 2.9, 1, 5), isW ? wBanMat : bBanMat);
       cloth.position.set(bx, 5.2, bz + (isW ? -0.06 : 0.06));
-      cloth.rotation.y = Math.PI * 0.5;
+      cloth.rotation.y = bx < 0 ? 0.38 : -0.38;
       this.banners.push(cloth);
       this.group.add(cloth);
     }

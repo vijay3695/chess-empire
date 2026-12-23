@@ -1,3 +1,4 @@
+import './styles.css';
 import * as THREE from 'three';
 import { Chess, type Move, type Square } from 'chess.js';
 import type {
