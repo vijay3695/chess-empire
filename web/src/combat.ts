@@ -19,6 +19,14 @@ function easeInOutQuad(t: number): number {
   return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 }
 
+/** Smooth S-curve position + instantaneous normalized velocity for natural footstep-matched gait! */
+function smoothStep5(t: number): { pos: number; vel: number } {
+  const x = clamp01(t);
+  const pos = x * x * x * (x * (x * 6 - 15) + 10);
+  const vel = 30 * x * x * (1 - x) * (1 - x); // peak 1.875 at x=0.5, 0 at start/end
+  return { pos, vel };
+}
+
 function yawTo(from: THREE.Vector3, to: THREE.Vector3): number {
   return Math.atan2(to.x - from.x, to.z - from.z);
 }
@@ -40,7 +48,6 @@ interface ActiveAnim {
 export class CombatDirector {
   private readonly anims: ActiveAnim[] = [];
   private generation = 0;
-  private hitStopTimer = 0;
 
   constructor(
     private readonly fx: FxSystem,
@@ -51,7 +58,6 @@ export class CombatDirector {
 
   cancelAll(): void {
     this.generation++;
-    this.hitStopTimer = 0;
     const copy = this.anims.splice(0, this.anims.length);
     for (const a of copy) {
       a.resolve();
@@ -62,20 +68,7 @@ export class CombatDirector {
     return this.generation;
   }
 
-  /** Brief freeze-frame on heavy clashes/kills so strikes feel weighty & cinematic. */
-  isHitStopped(): boolean {
-    return this.hitStopTimer > 0;
-  }
-
-  private triggerHitStop(sec = 0.065): void {
-    this.hitStopTimer = Math.max(this.hitStopTimer, sec);
-  }
-
   update(dt: number): void {
-    if (this.hitStopTimer > 0) {
-      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
-      return;
-    }
     for (let i = this.anims.length - 1; i >= 0; i--) {
       const a = this.anims[i];
       a.elapsed += dt;
@@ -102,19 +95,12 @@ export class CombatDirector {
     return this.tween(duration, () => undefined);
   }
 
-  /** Guarantee camera finishes framing the clash BEFORE any strike swings! */
-  private async waitForCameraFrame(maxWait = 0.56): Promise<void> {
-    const gen = this.generation;
-    let waited = 0;
-    while (waited < maxWait && !this.cam.isSettled(1.1) && this.generation === gen) {
-      await this.wait(0.05);
-      waited += 0.05;
-    }
-    if (this.generation === gen && waited < 0.24) {
-      await this.wait(0.24 - waited);
-    }
-  }
-
+  /**
+   * Natural, human-like 3-phase locomotion:
+   * 1. Pivot & lean-in anticipation
+   * 2. Quintic S-curve stride with live velocity-matched animation speed (zero ice-skating!)
+   * 3. Relaxed deceleration settle & smooth turn back toward the enemy army
+   */
   async animateMove(
     rig: PieceRig,
     targetPos: THREE.Vector3,
@@ -125,58 +111,108 @@ export class CombatDirector {
     const startPos = rig.root.position.clone();
     const dist = startPos.distanceTo(targetPos);
     const faceYaw = yawTo(startPos, targetPos);
+    const startYaw = rig.root.rotation.y;
+    const dYaw = shortestAngleDiff(startYaw, faceYaw);
     rig.busy = true;
     this.audio.playMove(rig.type);
 
-    const speedDiv = fast ? 1.85 : 1.0;
+    const speedDiv = fast ? 1.8 : 1.0;
 
     if (rig.type === 'n') {
-      const dur = THREE.MathUtils.clamp((0.56 + dist * 0.05) / speedDiv, 0.30, 0.88);
-      const peakY = fast ? 1.45 : 2.15;
-      const startYaw = rig.root.rotation.y;
-      const dYaw = shortestAngleDiff(startYaw, faceYaw);
-      rig.playAnim('run', { loop: true, speed: 1.45, fade: 0.1 });
+      // Cavalry warhorse: brief gather crouch -> soaring gallop arc pitching smoothly along flight tangent!
+      const gatherDur = 0.14 / speedDiv;
+      rig.playAnim('walk', { loop: true, speed: 1.15, fade: 0.12 });
+      await this.tween(gatherDur, (t) => {
+        if (this.generation !== gen) return;
+        const p = easeOutCubic(t);
+        rig.root.rotation.y = startYaw + dYaw * p * 0.85;
+        rig.root.rotation.x = 0.08 * Math.sin(t * Math.PI);
+      });
+      if (this.generation !== gen) return;
+
+      const dur = THREE.MathUtils.clamp((0.58 + dist * 0.055) / speedDiv, 0.34, 0.92);
+      const peakY = fast ? 1.45 : 2.1;
+      rig.playAnim('run', { loop: true, speed: 1.35 * speedDiv, fade: 0.1 });
 
       await this.tween(dur, (t) => {
         if (this.generation !== gen) return;
-        const p = easeInOutQuad(t);
-        rig.root.position.lerpVectors(startPos, targetPos, p);
+        const { pos, vel } = smoothStep5(t);
+        rig.root.position.lerpVectors(startPos, targetPos, pos);
         rig.root.position.y = Math.sin(t * Math.PI) * peakY;
-        rig.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.5));
+        rig.root.rotation.y = startYaw + dYaw * (0.85 + 0.15 * easeOutCubic(Math.min(1, t * 3)));
+        // Nose pitches up on takeoff, levels at apex, dips gently onto landing hooves
+        rig.root.rotation.x = -Math.cos(t * Math.PI) * 0.22;
+        rig.setAnimTimeScale((0.75 + vel * 0.45) * speedDiv);
       });
       if (this.generation !== gen) return;
+      rig.root.rotation.x = 0;
+      rig.root.position.y = 0;
       this.fx.spawnDust(targetPos, false);
       this.fx.spawnShockwave(targetPos, false, false);
-      this.cam.addShake(0.14, 0.16);
+      this.cam.addShake(0.12, 0.15);
       onLand?.();
     } else {
-      const dur = THREE.MathUtils.clamp((0.30 + dist * 0.072) / speedDiv, 0.24, 0.96);
-      const startYaw = rig.root.rotation.y;
-      const dYaw = shortestAngleDiff(startYaw, faceYaw);
-      rig.playAnim(rig.type === 'r' ? 'run' : 'walk', { loop: true, speed: fast ? 1.9 : 1.35, fade: 0.1 });
+      // Phase 1: Natural pivot toward destination before first full stride
+      if (Math.abs(dYaw) > 0.22 && !fast) {
+        rig.playAnim('walk', { loop: true, speed: 0.65, fade: 0.15 });
+        await this.tween(0.16, (t) => {
+          if (this.generation !== gen) return;
+          rig.root.rotation.y = startYaw + dYaw * easeOutCubic(t);
+        });
+        if (this.generation !== gen) return;
+      }
+
+      // Phase 2: Velocity-matched natural stride (feet plant cleanly without sliding!)
+      const isHeavy = rig.type === 'b';
+      const dur = THREE.MathUtils.clamp((0.36 + dist * (isHeavy ? 0.105 : 0.088)) / speedDiv, 0.28, 1.18);
+      const baseRate = isHeavy ? 1.15 : rig.type === 'r' ? 1.25 : 1.18;
+      rig.playAnim(rig.type === 'r' ? 'run' : 'walk', { loop: true, speed: baseRate * speedDiv, fade: 0.14 });
+      let stepPuff = 0.42;
 
       await this.tween(dur, (t) => {
         if (this.generation !== gen) return;
-        const p = easeInOutQuad(t);
-        rig.root.position.lerpVectors(startPos, targetPos, p);
-        rig.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 3.0));
+        const { pos, vel } = smoothStep5(t);
+        rig.root.position.lerpVectors(startPos, targetPos, pos);
+        if (Math.abs(dYaw) <= 0.22 || fast) {
+          rig.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 3.0));
+        }
+        // Subtle body momentum pitch (leans slightly forward when accelerating, eases upright when stopping)
+        const lean = rig.type === 'r' ? 0 : Math.sin(t * Math.PI * 2) * 0.032;
+        rig.root.rotation.x = lean;
+        // Live gait tempo matches travel speed so shoes/hooves don't ice-skate
+        const rate = (0.48 + vel * 0.62) * baseRate * speedDiv;
+        rig.setAnimTimeScale(rate);
+
+        if (isHeavy && t >= stepPuff && t < 0.88) {
+          stepPuff += 0.34;
+          this.fx.spawnDust(rig.root.position, false);
+          this.cam.addShake(0.06, 0.1);
+        }
       });
       if (this.generation !== gen) return;
+      rig.root.rotation.x = 0;
+
       if (rig.type === 'b' || rig.type === 'r') {
         this.fx.spawnDust(targetPos, rig.type === 'b');
-        this.cam.addShake(rig.type === 'b' ? 0.16 : 0.09, 0.18);
+        this.cam.addShake(rig.type === 'b' ? 0.14 : 0.08, 0.16);
       }
       onLand?.();
     }
 
+    // Phase 3: Relaxed settle & natural turn-back crossfade into breathing idle
     if (this.generation === gen) {
+      rig.playAnim('idle', { loop: true, fade: 0.22 });
       const curYaw = rig.root.rotation.y;
       const backDiff = shortestAngleDiff(curYaw, rig.facingYaw);
-      await this.tween(0.16 / speedDiv, (t) => {
-        rig.root.rotation.y = curYaw + backDiff * easeOutCubic(t);
-      });
+      if (Math.abs(backDiff) > 0.08 && !fast) {
+        await this.tween(0.26, (t) => {
+          if (this.generation !== gen) return;
+          rig.root.rotation.y = curYaw + backDiff * easeInOutQuad(t);
+        });
+      }
       rig.root.position.copy(targetPos);
-      rig.resetPoseImmediate();
+      rig.root.rotation.set(0, rig.facingYaw, 0);
+      rig.busy = false;
     }
   }
 
@@ -194,8 +230,8 @@ export class CombatDirector {
         await this.wait(delay);
         if (this.generation !== gen || !ally.alive || ally.busy) return;
         ally.busy = true;
-        const dur = Math.max(1.25, ally.playAnim('celebrate', { loop: false, speed: 1.0, fade: 0.12, clamp: false }));
-        await this.wait(Math.min(1.65, dur));
+        const dur = Math.max(1.15, ally.playAnim('celebrate', { loop: false, speed: 1.08, fade: 0.16, clamp: false }));
+        await this.wait(Math.min(1.5, dur));
         if (this.generation === gen && ally.alive) {
           ally.resetPoseImmediate();
         }
@@ -213,7 +249,7 @@ export class CombatDirector {
 
     survivors.forEach((ally) => {
       const dist = ally.root.position.distanceTo(fallenPos);
-      const delay = THREE.MathUtils.clamp(dist * 0.025, 0.02, 0.25);
+      const delay = THREE.MathUtils.clamp(dist * 0.025, 0.02, 0.24);
       const lookYaw = yawTo(ally.root.position, fallenPos);
       const startYaw = ally.root.rotation.y;
       const dYaw = shortestAngleDiff(startYaw, lookYaw);
@@ -229,18 +265,18 @@ export class CombatDirector {
         if (this.generation !== gen || !ally.alive || ally.busy) return;
         ally.busy = true;
 
-        await this.tween(1.05, (t) => {
+        await this.tween(0.95, (t) => {
           if (this.generation !== gen || !ally.alive) return;
           let shock = 0;
           if (t < 0.16) shock = easeOutCubic(t / 0.16);
-          else if (t < 0.68) shock = 1.0 - (t - 0.16) * 0.15;
-          else shock = (1.0 - 0.52 * 0.15) * (1 - easeInOutQuad((t - 0.68) / 0.32));
-          const shudder = Math.sin(t * 48) * 0.028 * (1 - t) * strength;
+          else if (t < 0.65) shock = 1.0 - (t - 0.16) * 0.15;
+          else shock = (1.0 - 0.49 * 0.15) * (1 - easeInOutQuad((t - 0.65) / 0.35));
+          const shudder = Math.sin(t * 44) * 0.022 * (1 - t) * strength;
           ally.root.rotation.y = startYaw + dYaw * 0.65 * shock;
           ally.root.position.set(
-            basePos.x + recoil.x * 0.18 * shock * strength + shudder,
+            basePos.x + recoil.x * 0.16 * shock * strength + shudder,
             basePos.y,
-            basePos.z + recoil.z * 0.18 * shock * strength
+            basePos.z + recoil.z * 0.16 * shock * strength
           );
         });
 
@@ -253,8 +289,8 @@ export class CombatDirector {
   }
 
   /**
-   * Real skeletal death collapse using 0 A.D. death_a / death_b / horse_death / chariot_death clips!
-   * Holds the fallen body clearly visible on granite before gentle dignified sink.
+   * Real skeletal collapse with zero awkward dead pause or goofy floor-sinking elevator drop!
+   * Plays death_a / death_b / horse_death / chariot_death smoothly, then gently clears body.
    */
   private async defeatRealSkeletal(victim: PieceRig, attackerPos: THREE.Vector3): Promise<void> {
     const gen = this.generation;
@@ -268,33 +304,34 @@ export class CombatDirector {
 
     const clipDur = victim.playAnim(Math.random() < 0.5 ? 'death' : 'death2', {
       loop: false,
-      speed: 0.92,
-      fade: 0.08,
+      speed: 1.08,
+      fade: 0.1,
       clamp: true,
     });
-    const fallDur = Math.max(1.05, Math.min(1.55, clipDur));
+    const fallDur = Math.max(0.9, Math.min(1.25, clipDur));
 
     await this.tween(fallDur, (t) => {
       if (this.generation !== gen) return;
-      const push = easeOutCubic(Math.min(1, t * 2.2));
+      const push = easeOutCubic(Math.min(1, t * 2.4));
       victim.root.position.set(
-        startPos.x + hitDir.x * 0.34 * push,
+        startPos.x + hitDir.x * 0.28 * push,
         startPos.y,
-        startPos.z + hitDir.z * 0.34 * push
+        startPos.z + hitDir.z * 0.28 * push
       );
     });
     if (this.generation !== gen) return;
     victim.markDeadFrozen();
     this.fx.spawnDust(victim.root.position, victim.type === 'n' || victim.type === 'r');
 
-    // Dramatic beat so the player clearly sees the fallen body & organic blood splatter!
-    await this.wait(0.75);
+    // Brief respectful hold then smooth shrink-sink clear (no abrupt pop!)
+    await this.wait(0.32);
     if (this.generation !== gen) return;
-
     const endY = victim.root.position.y;
-    await this.tween(0.45, (t) => {
+    await this.tween(0.32, (t) => {
       if (this.generation !== gen) return;
-      victim.root.position.y = endY - easeInOutQuad(t) * 1.1;
+      const e = easeInOutQuad(t);
+      victim.root.position.y = endY - e * 0.55;
+      victim.root.scale.setScalar(Math.max(0.01, 1 - e * 0.85));
     });
     victim.root.visible = false;
     victim.clearEmbedded();
@@ -303,7 +340,8 @@ export class CombatDirector {
   /**
    * SPECIAL 2-SPEAR ELEPHANT TAKEDOWN:
    * - Never killed in 1 strike! ANY attacker uses a spear (Queen/King swap sword -> Royal War Spear).
-   * - Strike #1 wounds & embeds spear #1; Elephant trumpets, plays attack recoil, stays STANDING!
+   * - Camera starts sweeping IMMEDIATELY as attacker closes distance (zero awkward waiting!).
+   * - Strike #1 wounds & embeds spear #1; Elephant trumpets & rears, stays STANDING!
    * - Strike #2 embeds fatal spear #2 -> real 0 A.D. elephant_asian_death.glb slow collapse!
    */
   private async playElephantTakedown(
@@ -318,7 +356,7 @@ export class CombatDirector {
     const faceYaw = yawTo(startPos, targetPos);
     const victimFace = yawTo(targetPos, startPos);
     const toTarget = targetPos.clone().sub(startPos).normalize();
-    const stopPos = targetPos.clone().addScaledVector(toTarget, -2.75);
+    const stopPos = targetPos.clone().addScaledVector(toTarget, -2.95);
     stopPos.y = 0;
     const dist = startPos.distanceTo(stopPos);
 
@@ -329,44 +367,48 @@ export class CombatDirector {
 
     if (cinematic) {
       this.cam.focusDuel(startPos, targetPos, true, allPieces.filter((p) => p.alive).map((p) => p.root.position));
-      await this.waitForCameraFrame(0.58);
-      if (this.generation !== gen) return;
     }
 
     this.audio.playCharge(attacker.type);
 
+    // Move & turn immediately while camera glides into unobstructed wide shot!
     const startYaw = attacker.root.rotation.y;
     const dYaw = shortestAngleDiff(startYaw, faceYaw);
     const vStartYaw = victim.root.rotation.y;
     const vdYaw = shortestAngleDiff(vStartYaw, victimFace);
     if (dist > 0.35) {
-      attacker.playAnim(attacker.type === 'n' ? 'run' : 'walk', { loop: true, speed: 1.4, fade: 0.1 });
-      await this.tween(Math.min(0.65, 0.25 + dist * 0.08), (t) => {
+      attacker.playAnim(attacker.type === 'n' ? 'run' : 'walk', { loop: true, speed: 1.35, fade: 0.12 });
+      await this.tween(THREE.MathUtils.clamp(0.32 + dist * 0.08, 0.38, 0.72), (t) => {
         if (this.generation !== gen) return;
-        attacker.root.position.lerpVectors(startPos, stopPos, easeInOutQuad(t));
-        attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.6));
+        const { pos, vel } = smoothStep5(t);
+        attacker.root.position.lerpVectors(startPos, stopPos, pos);
+        attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.5));
         victim.root.rotation.y = vStartYaw + vdYaw * easeOutCubic(Math.min(1, t * 2.0));
+        attacker.setAnimTimeScale(0.65 + vel * 0.55);
       });
     } else {
-      attacker.root.rotation.y = faceYaw;
-      victim.root.rotation.y = victimFace;
+      await this.tween(0.28, (t) => {
+        if (this.generation !== gen) return;
+        attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(t);
+        victim.root.rotation.y = vStartYaw + vdYaw * easeOutCubic(t);
+      });
     }
     if (this.generation !== gen) return;
 
     // ─── STRIKE #1: WOUNDING SPEAR (Elephant STAYS STANDING!) ───
-    attacker.playAnim('attack', { loop: false, speed: 1.15, fade: 0.08, clamp: false });
-    await this.wait(0.28);
+    attacker.playAnim('attack', { loop: false, speed: 1.25, fade: 0.1, clamp: false });
+    await this.wait(0.24);
     if (this.generation !== gen) return;
     this.audio.playSpearThrow();
 
-    const s1From = attacker.getHitPoint(1.5).addScaledVector(toTarget, 0.55);
+    const s1From = attacker.getHitPoint(1.25).addScaledVector(toTarget, 0.5);
     const sidePerp = new THREE.Vector3(-toTarget.z, 0, toTarget.x);
     const s1To = targetPos
       .clone()
-      .add(new THREE.Vector3(0, 1.82, 0))
-      .addScaledVector(sidePerp, 0.42)
+      .add(new THREE.Vector3(0, 2.05, 0))
+      .addScaledVector(sidePerp, 0.44)
       .addScaledVector(toTarget, -0.45);
-    const spear1 = await this.fx.flySpear(s1From, s1To, spearMats, 0.32, 0.85);
+    const spear1 = await this.fx.flySpear(s1From, s1To, spearMats, 0.28, 0.78);
     if (this.generation !== gen) {
       this.fx.releaseProjectile(spear1);
       return;
@@ -378,46 +420,48 @@ export class CombatDirector {
     this.fx.spawnSparks(s1To, toTarget.clone().negate(), 12);
     this.fx.spawnBlood(s1To, toTarget, false);
     this.fx.spawnShockwave(targetPos, false, false);
-    this.cam.addShake(0.28, 0.25);
-    this.triggerHitStop(0.065);
+    this.cam.addShake(0.22, 0.22);
 
-    // Elephant rears/attacks in wounded rage — DOES NOT DIE on Strike #1!
-    victim.playAnim('attack', { loop: false, speed: 1.0, fade: 0.1, clamp: false });
-    await this.wait(1.05);
+    // Elephant rears in wounded rage — DOES NOT DIE on Strike #1!
+    victim.playAnim('attack', { loop: false, speed: 1.15, fade: 0.12, clamp: false });
+    await this.wait(0.78);
     if (this.generation !== gen) return;
     this.fx.spawnDust(targetPos, true);
 
     // ─── STRIKE #2: FATAL SPEAR ───
-    attacker.playAnim('attack2', { loop: false, speed: 1.15, fade: 0.08, clamp: false });
+    attacker.playAnim('attack2', { loop: false, speed: 1.25, fade: 0.1, clamp: false });
     this.audio.playSpearThrow();
-    const s2From = attacker.getHitPoint(1.55).addScaledVector(toTarget, 0.55);
+    const s2From = attacker.getHitPoint(1.28).addScaledVector(toTarget, 0.5);
     const s2To = targetPos
       .clone()
-      .add(new THREE.Vector3(0, 1.66, 0))
-      .addScaledVector(sidePerp, -0.35)
+      .add(new THREE.Vector3(0, 1.88, 0))
+      .addScaledVector(sidePerp, -0.36)
       .addScaledVector(toTarget, -0.38);
 
     let spear2: THREE.Group;
     if (attacker.type === 'n') {
       const leapStart = attacker.root.position.clone();
-      const landSpot = targetPos.clone().addScaledVector(toTarget, -1.85);
+      const landSpot = targetPos.clone().addScaledVector(toTarget, -2.0);
       landSpot.y = 0;
       const spear2Promise = this.fx.flySpear(
-        leapStart.clone().add(new THREE.Vector3(0, 2.2, 0)),
+        leapStart.clone().add(new THREE.Vector3(0, 2.25, 0)),
         s2To,
         spearMats,
-        0.34,
-        0.95
+        0.30,
+        0.9
       );
-      await this.tween(0.46, (t) => {
+      await this.tween(0.42, (t) => {
         if (this.generation !== gen) return;
-        attacker.root.position.lerpVectors(leapStart, landSpot, easeInOutQuad(t));
-        attacker.root.position.y = Math.sin(t * Math.PI) * 2.2;
+        const { pos } = smoothStep5(t);
+        attacker.root.position.lerpVectors(leapStart, landSpot, pos);
+        attacker.root.position.y = Math.sin(t * Math.PI) * 2.15;
+        attacker.root.rotation.x = -Math.cos(t * Math.PI) * 0.2;
       });
+      attacker.root.rotation.x = 0;
       spear2 = await spear2Promise;
     } else {
-      await this.wait(0.22);
-      spear2 = await this.fx.flySpear(s2From, s2To, spearMats, 0.30, 0.58);
+      await this.wait(0.18);
+      spear2 = await this.fx.flySpear(s2From, s2To, spearMats, 0.26, 0.52);
     }
     if (this.generation !== gen) {
       this.fx.releaseProjectile(spear2);
@@ -428,15 +472,14 @@ export class CombatDirector {
     this.audio.playSpearImpact();
     this.audio.playImpact(true);
     this.fx.spawnBlood(s2To, toTarget, true);
-    this.fx.spawnSparks(s2To, toTarget.clone().negate(), 16);
+    this.fx.spawnSparks(s2To, toTarget.clone().negate(), 14);
     this.fx.spawnShockwave(targetPos, true, true);
-    this.cam.addShake(0.45, 0.38);
-    this.triggerHitStop(0.085);
+    this.cam.addShake(0.36, 0.34);
 
-    // ─── REAL 0 A.D. ELEPHANT SLOW FALLING DEATH (~2.75s) ───
+    // ─── REAL 0 A.D. ELEPHANT SLOW FALLING DEATH (~2.35s) ───
     victim.alive = false;
-    const eleDur = victim.playAnim('death', { loop: false, speed: 0.62, fade: 0.12, clamp: true });
-    const collapseDur = Math.max(2.55, Math.min(3.1, eleDur));
+    const eleDur = victim.playAnim('death', { loop: false, speed: 0.72, fade: 0.14, clamp: true });
+    const collapseDur = Math.max(2.15, Math.min(2.6, eleDur));
     let dustStage1 = false;
     let dustStage2 = false;
 
@@ -445,35 +488,35 @@ export class CombatDirector {
       if (!dustStage1 && t > 0.38) {
         dustStage1 = true;
         this.fx.spawnDust(targetPos, true);
-        this.cam.addShake(0.28, 0.28);
+        this.cam.addShake(0.22, 0.24);
       }
       if (!dustStage2 && t > 0.72) {
         dustStage2 = true;
         this.fx.spawnDust(targetPos, true);
         this.fx.spawnShockwave(targetPos, true, false);
         this.audio.play('elephant_fall', 0.9, 0.04);
-        this.cam.addShake(0.55, 0.42);
+        this.cam.addShake(0.42, 0.36);
       }
     });
     if (this.generation !== gen) return;
     victim.markDeadFrozen();
-    await this.wait(0.85);
+    await this.wait(0.42);
     if (this.generation !== gen) return;
 
     const endY = victim.root.position.y;
-    await this.tween(0.55, (t) => {
-      victim.root.position.y = endY - easeInOutQuad(t) * 1.45;
+    attacker.setTemporarySpear(false, null);
+    const curAttPos = attacker.root.position.clone();
+    attacker.playAnim('walk', { loop: true, speed: 1.2, fade: 0.14 });
+    // Overlap attacker advancing onto square with fallen elephant gently clearing!
+    await this.tween(0.48, (t) => {
+      if (this.generation !== gen) return;
+      const { pos } = smoothStep5(t);
+      attacker.root.position.lerpVectors(curAttPos, targetPos, pos);
+      victim.root.position.y = endY - easeInOutQuad(t) * 0.75;
+      victim.root.scale.setScalar(Math.max(0.01, 1 - easeInOutQuad(t) * 0.85));
     });
     victim.root.visible = false;
     victim.clearEmbedded();
-
-    attacker.setTemporarySpear(false, null);
-    const curAttPos = attacker.root.position.clone();
-    attacker.playAnim('walk', { loop: true, speed: 1.35, fade: 0.1 });
-    await this.tween(0.42, (t) => {
-      if (this.generation !== gen) return;
-      attacker.root.position.lerpVectors(curAttPos, targetPos, easeInOutQuad(t));
-    });
     if (this.generation === gen) {
       attacker.root.position.copy(targetPos);
       attacker.resetPoseImmediate();
@@ -494,7 +537,7 @@ export class CombatDirector {
       if (this.generation !== gen) return;
       this.triggerAlliesShock(allPieces, victim.color, targetPos);
       this.triggerAlliesCelebrate(allPieces, attacker.color, attacker.square);
-      await this.wait(0.65);
+      await this.wait(0.35);
       if (cinematic) this.cam.restoreAfterAction();
       return;
     }
@@ -510,69 +553,77 @@ export class CombatDirector {
     attacker.busy = true;
     victim.busy = true;
 
-    // ─── FRAME CLEAR UNOBSTRUCTED SHOT FIRST, THEN FIGHT! ───
+    // Sweep camera immediately IN PARALLEL with attacker charging (zero awkward dead pause!)
     if (cinematic) {
       const blockers = allPieces.filter((p) => p.alive).map((p) => p.root.position);
-      this.cam.focusDuel(startPos, targetPos, victim.type === 'r' || attacker.type === 'b' || attacker.type === 'r', blockers);
-      await this.waitForCameraFrame(0.55);
-      if (this.generation !== gen) return;
+      this.cam.focusDuel(
+        startPos,
+        targetPos,
+        victim.type === 'r' || attacker.type === 'b' || attacker.type === 'r',
+        blockers
+      );
     }
 
     this.audio.playCharge(attacker.type);
 
     if (attacker.type === 'n') {
-      // ─── KNIGHT: Soaring parabolic leap + MID-AIR LANCE IMPALE + landing on victim's square ───
+      // ─── KNIGHT: Fluid parabolic leap + MID-AIR LANCE IMPALE + smooth landing ───
       const startYaw = attacker.root.rotation.y;
       const dYaw = shortestAngleDiff(startYaw, faceYaw);
       const vYaw = victim.root.rotation.y;
       const vdYaw = shortestAngleDiff(vYaw, victimFace);
-      const strikeU = THREE.MathUtils.clamp(1 - 1.18 / Math.max(fullDist, 2.0), 0.62, 0.78);
+      const strikeU = THREE.MathUtils.clamp(1 - 1.18 / Math.max(fullDist, 2.0), 0.60, 0.76);
       const peakY = 2.65;
       let struck = false;
       let guardBreak = false;
 
-      attacker.playAnim('run', { loop: true, speed: 1.5, fade: 0.08 });
-      await this.tween(0.20, (t) => {
+      attacker.playAnim('walk', { loop: true, speed: 1.3, fade: 0.1 });
+      await this.tween(0.18, (t) => {
         if (this.generation !== gen) return;
         const p = easeOutCubic(t);
         attacker.root.rotation.y = startYaw + dYaw * p;
         victim.root.rotation.y = vYaw + vdYaw * p;
+        attacker.root.rotation.x = 0.08 * Math.sin(t * Math.PI);
       });
 
+      attacker.playAnim('run', { loop: true, speed: 1.45, fade: 0.08 });
       let deathTask: Promise<void> | null = null;
       await this.tween(0.76, (t) => {
         if (this.generation !== gen) return;
-        attacker.root.position.lerpVectors(startPos, targetPos, t);
+        const { pos } = smoothStep5(t);
+        attacker.root.position.lerpVectors(startPos, targetPos, pos);
         attacker.root.position.y = Math.sin(t * Math.PI) * peakY;
+        attacker.root.rotation.x = -Math.cos(t * Math.PI) * 0.24;
 
         if (!guardBreak && t >= strikeU - 0.16) {
           guardBreak = true;
-          attacker.playAnim('attack', { loop: false, speed: 1.35, fade: 0.06, clamp: false });
+          attacker.playAnim('attack', { loop: false, speed: 1.4, fade: 0.08, clamp: false });
           this.audio.playClash();
-          this.fx.spawnSparks(victim.getHitPoint(1.2), toTarget.clone().negate(), 14);
+          this.fx.spawnSparks(victim.getHitPoint(), toTarget.clone().negate(), 14);
         }
         if (!struck && t >= strikeU) {
           struck = true;
-          const hp = victim.getHitPoint(1.18);
+          const hp = victim.getHitPoint();
           this.audio.playSpearImpact();
           this.audio.playImpact(true);
           this.fx.spawnSlashArc(hp, faceYaw, new THREE.Vector3(0, 0.05, 0.18), true, -24);
           this.fx.spawnBlood(hp, toTarget, true);
           this.fx.spawnShockwave(targetPos, true, true);
-          this.cam.addShake(0.42, 0.32);
-          this.triggerHitStop(0.075);
+          this.cam.addShake(0.32, 0.26);
           deathTask = this.defeatRealSkeletal(victim, attacker.root.position);
         }
       });
 
       if (this.generation !== gen) return;
+      attacker.root.rotation.x = 0;
+      attacker.root.position.y = 0;
       this.fx.spawnDust(targetPos, true);
       attacker.root.position.copy(targetPos);
       attacker.resetPoseImmediate();
       if (deathTask) await deathTask;
     } else {
-      // ─── INFANTRY / ELEPHANT / CHARIOT / QUEEN / KING: Live 2-strike skeletal melee duel ───
-      const stopGap = attacker.type === 'b' ? 2.15 : attacker.type === 'r' ? 2.25 : 1.55;
+      // ─── FLUID LAG-FREE 2-STRIKE MELEE DUEL (zero awkward pauses, zero global hit-stop hitch!) ───
+      const stopGap = attacker.type === 'b' ? 2.25 : attacker.type === 'r' ? 2.3 : 1.48;
       const stopPos = targetPos.clone().addScaledVector(toTarget, -stopGap);
       stopPos.y = 0;
       const moveDist = startPos.distanceTo(stopPos);
@@ -582,35 +633,43 @@ export class CombatDirector {
       const vdYaw = shortestAngleDiff(vYaw, victimFace);
 
       if (moveDist > 0.25) {
-        attacker.playAnim(attacker.type === 'r' ? 'run' : 'walk', { loop: true, speed: 1.4, fade: 0.1 });
-        await this.tween(Math.max(0.24, Math.min(0.66, 0.18 + moveDist * 0.085)), (t) => {
+        attacker.playAnim(attacker.type === 'r' ? 'run' : 'walk', { loop: true, speed: 1.35, fade: 0.12 });
+        await this.tween(THREE.MathUtils.clamp(0.28 + moveDist * 0.08, 0.30, 0.68), (t) => {
           if (this.generation !== gen) return;
-          attacker.root.position.lerpVectors(startPos, stopPos, easeInOutQuad(t));
-          attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.5));
-          victim.root.rotation.y = vYaw + vdYaw * easeOutCubic(Math.min(1, t * 2.5));
+          const { pos, vel } = smoothStep5(t);
+          attacker.root.position.lerpVectors(startPos, stopPos, pos);
+          attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.6));
+          victim.root.rotation.y = vYaw + vdYaw * easeOutCubic(Math.min(1, t * 2.6));
+          attacker.setAnimTimeScale(0.65 + vel * 0.6);
         });
       } else {
-        attacker.root.rotation.y = faceYaw;
-        victim.root.rotation.y = victimFace;
+        await this.tween(0.22, (t) => {
+          if (this.generation !== gen) return;
+          attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(t);
+          victim.root.rotation.y = vYaw + vdYaw * easeOutCubic(t);
+        });
       }
       if (this.generation !== gen) return;
 
-      // Strike #1: Real skeletal attack -> shield block clash + sparks + hit-stop!
-      attacker.playAnim('attack', { loop: false, speed: 1.25, fade: 0.08, clamp: false });
-      await this.wait(0.38);
+      // Strike #1: Shield block clash with crisp recoil
+      attacker.playAnim('attack', { loop: false, speed: 1.35, fade: 0.1, clamp: false });
+      await this.wait(0.28);
       if (this.generation !== gen) return;
 
-      const clashPt = victim.getHitPoint(1.18).addScaledVector(toTarget, -0.35);
+      const clashPt = victim.getHitPoint().addScaledVector(toTarget, -0.32);
       this.audio.playShieldBlock();
-      this.fx.spawnSparks(clashPt, toTarget.clone().negate(), 16);
-      this.fx.spawnSlashArc(attacker.root.position, faceYaw, new THREE.Vector3(0, 1.32, 0.9), false, 18);
-      this.cam.addShake(0.18, 0.16);
-      this.triggerHitStop(0.06);
+      this.fx.spawnSparks(clashPt, toTarget.clone().negate(), 14);
+      this.fx.spawnSlashArc(attacker.root.position, faceYaw, new THREE.Vector3(0, 1.05, 0.8), false, 18);
+      this.cam.addShake(0.14, 0.14);
 
-      // Victim briefly recoils from blocked strike
-      await this.tween(0.18, (t) => {
+      // Quick seamless victim recoil flowing straight into Strike #2
+      attacker.playAnim('attack2', { loop: false, speed: 1.4, fade: 0.12, clamp: false });
+      const lungePos = stopPos.clone().addScaledVector(toTarget, 0.42);
+      await this.tween(0.24, (t) => {
         if (this.generation !== gen) return;
-        const push = Math.sin(t * Math.PI) * 0.16;
+        const p = easeOutCubic(t);
+        const push = Math.sin(t * Math.PI) * 0.14;
+        attacker.root.position.lerpVectors(stopPos, lungePos, p);
         victim.root.position.set(
           targetPos.x + toTarget.x * push,
           targetPos.y,
@@ -620,34 +679,27 @@ export class CombatDirector {
       if (this.generation !== gen) return;
       victim.root.position.copy(targetPos);
 
-      // Strike #2: LETHAL forward lunge + real blood mist/streaks/organic splatter + hit-stop!
-      attacker.playAnim('attack2', { loop: false, speed: 1.3, fade: 0.07, clamp: false });
-      const lungePos = stopPos.clone().addScaledVector(toTarget, 0.45);
-      await this.tween(0.28, (t) => {
-        if (this.generation !== gen) return;
-        attacker.root.position.lerpVectors(stopPos, lungePos, easeOutCubic(t));
-      });
-      if (this.generation !== gen) return;
-
+      // Strike #2: Decisive lethal blow -> organic arterial spray + splatter decal!
       const heavy = attacker.type === 'b' || attacker.type === 'r' || attacker.type === 'k';
-      const hitPt = victim.getHitPoint(1.15);
+      const hitPt = victim.getHitPoint();
       this.audio.playImpact(heavy);
-      this.fx.spawnSlashArc(attacker.root.position, faceYaw, new THREE.Vector3(0, 1.25, 0.95), true, -14);
+      this.fx.spawnSlashArc(attacker.root.position, faceYaw, new THREE.Vector3(0, 1.0, 0.88), true, -14);
       this.fx.spawnBlood(hitPt, toTarget, heavy);
       this.fx.spawnShockwave(targetPos, heavy, true);
-      this.cam.addShake(heavy ? 0.38 : 0.28, 0.26);
-      this.triggerHitStop(0.075);
+      this.cam.addShake(heavy ? 0.30 : 0.22, 0.24);
 
+      // Victim collapses IMMEDIATELY while attacker steps smoothly into the conquered square!
       const deathTask = this.defeatRealSkeletal(victim, attacker.root.position);
-      await this.wait(0.32);
+      await this.wait(0.24);
       if (this.generation !== gen) return;
 
-      // Fluidly advance onto conquered square while victim collapses
       const stepFrom = attacker.root.position.clone();
-      attacker.playAnim(attacker.type === 'r' ? 'run' : 'walk', { loop: true, speed: 1.35, fade: 0.1 });
-      await this.tween(0.36, (t) => {
+      attacker.playAnim(attacker.type === 'r' ? 'run' : 'walk', { loop: true, speed: 1.25, fade: 0.16 });
+      await this.tween(0.42, (t) => {
         if (this.generation !== gen) return;
-        attacker.root.position.lerpVectors(stepFrom, targetPos, easeInOutQuad(t));
+        const { pos, vel } = smoothStep5(t);
+        attacker.root.position.lerpVectors(stepFrom, targetPos, pos);
+        attacker.setAnimTimeScale(0.6 + vel * 0.55);
       });
       await deathTask;
       if (this.generation !== gen) return;
@@ -658,7 +710,7 @@ export class CombatDirector {
     // Trigger SILENT ally shock & SILENT weapon-lift celebration!
     this.triggerAlliesShock(allPieces, victim.color, targetPos);
     this.triggerAlliesCelebrate(allPieces, attacker.color, attacker.square);
-    await this.wait(0.55);
+    await this.wait(0.32);
     if (cinematic) this.cam.restoreAfterAction();
   }
 
@@ -682,10 +734,10 @@ export class CombatDirector {
 
     if (livingAllies.length > 0) {
       this.cam.focusArrowVolley(kingPos, attackerColor);
-      await this.waitForCameraFrame(0.62);
+      this.triggerAlliesShock(allPieces, king.color, kingPos);
+      await this.wait(0.35);
       if (this.generation !== gen) return;
 
-      this.triggerAlliesShock(allPieces, king.color, kingPos);
       this.audio.playBowRelease();
       this.audio.playArrowVolley();
 
@@ -694,7 +746,7 @@ export class CombatDirector {
       const arrowPromises: Array<Promise<void>> = [];
 
       for (let i = 0; i < totalArrows; i++) {
-        const launchDelay = i * 0.11;
+        const launchDelay = i * 0.1;
         arrowPromises.push(
           (async () => {
             await this.wait(launchDelay);
@@ -708,9 +760,9 @@ export class CombatDirector {
             const hitsKing = i >= 3;
             const target = hitsKing
               ? new THREE.Vector3(
-                  kingPos.x + (Math.random() - 0.5) * 0.42,
-                  0.92 + Math.random() * 0.65,
-                  kingPos.z + (Math.random() - 0.5) * 0.34
+                  kingPos.x + (Math.random() - 0.5) * 0.36,
+                  0.82 + Math.random() * 0.52,
+                  kingPos.z + (Math.random() - 0.5) * 0.28
                 )
               : new THREE.Vector3(
                   kingPos.x + Math.cos((i / 3) * Math.PI * 2 + 0.5) * (0.95 + Math.random() * 0.3),
@@ -719,7 +771,7 @@ export class CombatDirector {
                 );
 
             if (i % 2 === 0) this.audio.playArrowWhistle();
-            const arrow = await this.fx.flyArrow(origin, target, 0.34 + Math.random() * 0.08, 0.9);
+            const arrow = await this.fx.flyArrow(origin, target, 0.32 + Math.random() * 0.08, 0.9);
             if (this.generation !== gen) {
               this.fx.releaseProjectile(arrow);
               return;
@@ -730,7 +782,7 @@ export class CombatDirector {
               this.audio.playArrowHit(true);
               this.fx.spawnBlood(target, new THREE.Vector3(0, 0.2, -oppDirZ), i >= 8);
               this.fx.spawnSparks(target, new THREE.Vector3(0, 1, 0), 5);
-              this.cam.addShake(i >= 8 ? 0.28 : 0.14, 0.18);
+              this.cam.addShake(i >= 8 ? 0.24 : 0.12, 0.16);
             } else {
               this.fx.trackLooseObject(arrow);
               this.fx.spawnDust(target, false);
@@ -743,7 +795,7 @@ export class CombatDirector {
 
       await Promise.all(arrowPromises);
       if (this.generation !== gen) return;
-      await this.wait(0.24);
+      await this.wait(0.2);
     } else {
       const blockers = allPieces.filter((p) => p.alive).map((p) => p.root.position);
       this.cam.focusDuel(
@@ -752,20 +804,19 @@ export class CombatDirector {
         false,
         blockers
       );
-      await this.waitForCameraFrame(0.55);
+      await this.wait(0.28);
     }
 
-    // Real skeletal royal collapse + SILENT victory weapon-lift!
     king.alive = false;
     this.triggerAlliesCelebrate(allPieces, attackerColor, '');
-    const dur = Math.max(1.3, king.playAnim('death', { loop: false, speed: 0.78, fade: 0.1, clamp: true }));
+    const dur = Math.max(1.2, king.playAnim('death', { loop: false, speed: 0.85, fade: 0.12, clamp: true }));
     await this.wait(dur);
     if (this.generation !== gen) return;
     king.markDeadFrozen();
     this.fx.spawnDust(kingPos, true);
     this.fx.spawnShockwave(kingPos, true, true);
     this.audio.playImpact(true);
-    this.cam.addShake(0.32, 0.3);
+    this.cam.addShake(0.28, 0.26);
     this.audio.playVictory();
   }
 }

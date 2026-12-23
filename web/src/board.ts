@@ -52,6 +52,7 @@ export class TempleBoard {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly banners: THREE.Mesh[] = [];
   private readonly flames: THREE.Mesh[] = [];
+  private readonly occluders: Array<{ obj: THREE.Object3D; x: number; z: number; radius: number }> = [];
   private gopNorth: THREE.Group | null = null;
   private gopSouth: THREE.Group | null = null;
   private readonly selectedRing: THREE.Mesh;
@@ -175,39 +176,48 @@ export class TempleBoard {
       }
     }
 
-    // Surround Dravidian mandapa colonnade (Chola vs Pandiyan temple courtyard)
+    // Wide Dravidian mandapa colonnade (set far outside combat camera orbit so pillars NEVER hide duels!)
     const pillarMat = new THREE.MeshStandardMaterial({ color: 0x87765e, roughness: 0.84, metalness: 0.04 });
     const carveMat = new THREE.MeshStandardMaterial({ color: 0x6f5e48, roughness: 0.86, metalness: 0.05 });
-    for (const sideX of [-13.6, 13.6]) {
-      for (let z = -12; z <= 12; z += 8) {
+    for (const sideX of [-19.0, 19.0]) {
+      const sideGroup = new THREE.Group();
+      for (const z of [-16, 0, 16]) {
+        const pillarGrp = new THREE.Group();
         const base = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.88, 1.65), carveMat);
         base.position.set(sideX, -0.06, z);
         base.castShadow = true;
         base.receiveShadow = true;
-        this.group.add(base);
+        pillarGrp.add(base);
 
         const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.92, 6.0, 0.92), pillarMat);
         shaft.position.set(sideX, 3.2, z);
         shaft.castShadow = true;
         shaft.receiveShadow = true;
-        this.group.add(shaft);
+        pillarGrp.add(shaft);
 
         const lotus = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.56, 0.45, 8), carveMat);
         lotus.position.set(sideX, 6.25, z);
-        this.group.add(lotus);
+        pillarGrp.add(lotus);
 
         const cap = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.42, 1.56), goldMat);
         cap.position.set(sideX, 6.62, z);
-        this.group.add(cap);
+        pillarGrp.add(cap);
+
+        this.occluders.push({ obj: pillarGrp, x: sideX, z, radius: 2.2 });
+        sideGroup.add(pillarGrp);
       }
       // Overhead stone mandapa lintel beam spanning columns
-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.72, 26.8), carveMat);
+      const beamGrp = new THREE.Group();
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.72, 34.4), carveMat);
       lintel.position.set(sideX, 7.18, 0);
       lintel.castShadow = true;
-      this.group.add(lintel);
-      const frieze = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.22, 27.2), goldMat);
+      beamGrp.add(lintel);
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.22, 34.8), goldMat);
       frieze.position.set(sideX, 7.62, 0);
-      this.group.add(frieze);
+      beamGrp.add(frieze);
+      this.occluders.push({ obj: beamGrp, x: sideX, z: 0, radius: 3.0 });
+      sideGroup.add(beamGrp);
+      this.group.add(sideGroup);
     }
 
     // Twin stepped Dravidian GOPURAM temple towers flanking Chola (South +Z) & Pandiyan (North -Z) horizons!
@@ -215,14 +225,12 @@ export class TempleBoard {
       const gop = new THREE.Group();
       gop.position.set(0, -0.2, gz);
       const accentMat = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.72, metalness: 0.14 });
-      // Gateway base walls
       for (const sx of [-4.6, 4.6]) {
         const pier = new THREE.Mesh(new THREE.BoxGeometry(4.2, 5.2, 4.2), carveMat);
         pier.position.set(sx, 2.6, 0);
         pier.receiveShadow = true;
         gop.add(pier);
       }
-      // Stepped pyramidal vimana/gopuram tiers
       const tiers = [
         [13.4, 1.9, 4.8, 5.8],
         [11.2, 1.8, 4.3, 7.6],
@@ -240,7 +248,6 @@ export class TempleBoard {
         rim.position.set(0, ty + th * 0.5, 0);
         gop.add(rim);
       }
-      // Barrel-vaulted shikhara roof & 5 golden kalasam finials
       const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, 3.8, 10), goldMat);
       roof.rotation.z = Math.PI * 0.5;
       roof.position.set(0, 14.8, 0);
@@ -253,30 +260,34 @@ export class TempleBoard {
       this.group.add(gop);
       return gop;
     };
-    this.gopNorth = buildGopuram(-24.5, 0x5c362c); // Pandiyan North temple tower
-    this.gopSouth = buildGopuram( 24.5, 0x8f6239); // Chola South temple tower
+    this.gopNorth = buildGopuram(-29.0, 0x5c362c); // Pandiyan North temple tower
+    this.gopSouth = buildGopuram( 29.0, 0x8f6239); // Chola South temple tower
 
-    // Standing brass temple oil lamps (kuththu vilakku / braziers)
+    // Standing brass temple oil lamps (pushed outward clear of board corners & combat orbit!)
     const bowlMat = new THREE.MeshStandardMaterial({ color: 0x8f6729, roughness: 0.44, metalness: 0.72 });
     const flameMat = new THREE.MeshBasicMaterial({ color: 0xffaa40 });
-    for (const [bx, bz] of [[-10.4, -10.4], [10.4, -10.4], [-10.4, 10.4], [10.4, 10.4]]) {
+    for (const [bx, bz] of [[-13.8, -13.8], [13.8, -13.8], [-13.8, 13.8], [13.8, 13.8]]) {
+      const lampGrp = new THREE.Group();
       const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.72, 0.45, 10), carveMat);
       ped.position.set(bx, -0.02, bz);
-      this.group.add(ped);
+      lampGrp.add(ped);
 
       const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 1.95, 10), bowlMat);
       stand.position.set(bx, 1.0, bz);
       stand.castShadow = true;
-      this.group.add(stand);
+      lampGrp.add(stand);
 
       const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.28, 0.34, 12), bowlMat);
       bowl.position.set(bx, 2.02, bz);
-      this.group.add(bowl);
+      lampGrp.add(bowl);
 
       const flame = new THREE.Mesh(new THREE.ConeGeometry(0.30, 0.88, 8), flameMat);
       flame.position.set(bx, 2.55, bz);
       this.flames.push(flame);
-      this.group.add(flame);
+      lampGrp.add(flame);
+
+      this.occluders.push({ obj: lampGrp, x: bx, z: bz, radius: 2.0 });
+      this.group.add(lampGrp);
     }
 
     // Courtyard royal standards: Chola Tiger (South/White) vs Pandiyan Twin-Fish (North/Black)
@@ -294,23 +305,27 @@ export class TempleBoard {
     });
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x624328, roughness: 0.72 });
     const banDefs: Array<[number, number, boolean]> = [
-      [-11.8, 6.2, true],
-      [11.8, 6.2, true],
-      [-11.8, -6.2, false],
-      [11.8, -6.2, false],
+      [-15.8, 8.6, true],
+      [15.8, 8.6, true],
+      [-15.8, -8.6, false],
+      [15.8, -8.6, false],
     ];
     for (const [bx, bz, isW] of banDefs) {
+      const banGrp = new THREE.Group();
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 7.2, 8), poleMat);
       pole.position.set(bx, 3.3, bz);
-      this.group.add(pole);
+      banGrp.add(pole);
       const finial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 6), goldMat);
       finial.position.set(bx, 6.95, bz);
-      this.group.add(finial);
+      banGrp.add(finial);
       const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 2.9, 1, 5), isW ? wBanMat : bBanMat);
       cloth.position.set(bx, 5.2, bz + (isW ? -0.06 : 0.06));
       cloth.rotation.y = bx < 0 ? 0.38 : -0.38;
       this.banners.push(cloth);
-      this.group.add(cloth);
+      banGrp.add(cloth);
+
+      this.occluders.push({ obj: banGrp, x: bx, z: bz, radius: 2.2 });
+      this.group.add(banGrp);
     }
 
     // Overlays: selected, check, last move, hover, legal move dots & capture rings
@@ -387,10 +402,49 @@ export class TempleBoard {
     this.rimLight.intensity = q === 2 ? 0.44 : 0.36;
   }
 
-  update(dt: number, camZ = 0): void {
+  update(
+    dt: number,
+    camPos?: THREE.Vector3,
+    targetPos?: THREE.Vector3,
+    cinematicActive = false
+  ): void {
     this.elapsed += dt;
-    if (this.gopSouth) this.gopSouth.visible = camZ < 17;
-    if (this.gopNorth) this.gopNorth.visible = camZ > -17;
+    const camZ = camPos ? camPos.z : 0;
+    if (this.gopSouth) this.gopSouth.visible = !cinematicActive && camZ < 21;
+    if (this.gopNorth) this.gopNorth.visible = !cinematicActive && camZ > -21;
+
+    // Hide ANY pillar, beam, lamp, or banner obstructing the camera->duel line of sight!
+    if (cinematicActive && camPos && targetPos) {
+      const rx = targetPos.x - camPos.x;
+      const rz = targetPos.z - camPos.z;
+      const lenSq = rx * rx + rz * rz;
+      for (let i = 0; i < this.occluders.length; i++) {
+        const occ = this.occluders[i];
+        const dx = occ.x - camPos.x;
+        const dz = occ.z - camPos.z;
+        const distCam = Math.hypot(dx, dz);
+        let hide = distCam < 5.8;
+        if (!hide && lenSq > 0.01) {
+          const t = (dx * rx + dz * rz) / lenSq;
+          if (t > -0.15 && t < 1.05) {
+            const px = camPos.x + rx * t - occ.x;
+            const pz = camPos.z + rz * t - occ.z;
+            if (px * px + pz * pz < (occ.radius + 3.0) * (occ.radius + 3.0)) {
+              hide = true;
+            }
+          }
+        }
+        occ.obj.visible = !hide;
+      }
+    } else {
+      for (let i = 0; i < this.occluders.length; i++) {
+        const occ = this.occluders[i];
+        // Also avoid rear pillars overlapping low user orbit angles right behind camera lens
+        const nearRear = camPos ? Math.hypot(occ.x - camPos.x, occ.z - camPos.z) < 4.5 : false;
+        occ.obj.visible = !nearRear;
+      }
+    }
+
     for (let i = 0; i < this.flames.length; i++) {
       const f = this.flames[i];
       const s = 0.92 + Math.sin(this.elapsed * 9 + i * 1.7) * 0.14;

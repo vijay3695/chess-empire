@@ -1,0 +1,133 @@
+name: Playtest WebGL2 Tuning (Temporary)
+
+on:
+  push:
+    branches:
+      - feat/polish-heights-pillars-combat
+
+permissions:
+  contents: write
+
+jobs:
+  playtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build web app
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npx tsc --noEmit
+          npx vite build
+
+      - name: Install Playwright + Chromium
+        run: |
+          mkdir -p /tmp/pw
+          cd /tmp/pw && npm init -y >/dev/null 2>&1 && npm install playwright >/dev/null 2>&1
+          npx --prefix /tmp/pw playwright install chromium --with-deps >/dev/null 2>&1
+
+      - name: Run Chromium WebGL2 verification
+        run: |
+          node -e '
+            const { chromium } = require("/tmp/pw/node_modules/playwright");
+            const http = require("http");
+            const fs = require("fs");
+            const path = require("path");
+            const dist = path.resolve("web/dist");
+            const logs = [];
+            const log = (s) => { const line = `[${new Date().toISOString()}] ${s}`; console.log(line); logs.push(line); };
+            const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".glb": "model/gltf-binary", ".jpg": "image/jpeg", ".png": "image/png", ".ogg": "audio/ogg", ".wasm": "application/wasm", ".json": "application/json" };
+            const server = http.createServer((req, res) => {
+              const u = (req.url || "/").split("?")[0];
+              const fp = path.join(dist, u === "/" ? "index.html" : u);
+              if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+                res.writeHead(200, { "Content-Type": mime[path.extname(fp)] || "application/octet-stream" });
+                fs.createReadStream(fp).pipe(res);
+              } else { res.writeHead(404); res.end(); }
+            });
+            server.listen(0, "127.0.0.1", async () => {
+              const port = server.address().port;
+              const url = `http://127.0.0.1:${port}/`;
+              const errors = [];
+              const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+              const browser = await chromium.launch({
+                headless: true,
+                args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-sandbox"]
+              });
+              const snap = async (page, name) => {
+                log("SNAP " + name);
+                await page.screenshot({ path: name, timeout: 45000, animations: "allow" });
+              };
+              try {
+                const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+                const page = await ctx.newPage();
+                page.on("pageerror", (e) => { errors.push("PAGEERROR: " + e.message); log("PAGEERROR: " + e.message); });
+                page.on("console", (m) => { if (m.type() === "error") { errors.push("CONSOLE: " + m.text()); log("ERROR: " + m.text()); } });
+                await page.goto(url, { waitUntil: "commit", timeout: 30000 });
+                for (let i = 0; i < 60; i++) {
+                  const st = await page.evaluate(() => window.__pt?.status?.());
+                  if (st && st.pieces === 32) break;
+                  await wait(1000);
+                }
+                await wait(1600);
+                await snap(page, "tune_01_desktop.png");
+
+                // Straight level height comparison line-up: Chariot | Knight | Elephant | Queen | King
+                await page.evaluate(() => window.__pt.setCam(-2.6, 2.2, 1.8, -2.6, 1.45, 7.0));
+                await wait(500);
+                await snap(page, "tune_02_heights_front.png");
+
+                // Pandiyan side height comparison line-up
+                await page.evaluate(() => window.__pt.setCam(2.6, 2.2, -1.8, 2.6, 1.45, -7.0));
+                await wait(500);
+                await snap(page, "tune_03_pandiyan_heights.png");
+
+                // Edge-file cinematic kill right near the left courtyard edge (a4 x b5!) to prove zero pillar occlusion
+                await page.evaluate(() => window.__pt.setPvp());
+                await page.evaluate(() => { window.__pt.move("a2", "a4"); });
+                for (let i = 0; i < 30; i++) { await wait(350); if (!(await page.evaluate(() => window.__pt.status())).animating) break; }
+                await page.evaluate(() => { window.__pt.move("b7", "b5"); });
+                for (let i = 0; i < 30; i++) { await wait(350); if (!(await page.evaluate(() => window.__pt.status())).animating) break; }
+                await page.evaluate(() => { window.__pt.move("a4", "b5"); });
+                await wait(850);
+                await snap(page, "tune_04_edge_combat_clear.png");
+                await ctx.close();
+
+                const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+                const mpage = await mctx.newPage();
+                await mpage.goto(url, { waitUntil: "commit", timeout: 30000 });
+                for (let i = 0; i < 40; i++) {
+                  const st = await mpage.evaluate(() => window.__pt?.status?.());
+                  if (st && st.pieces === 32) break;
+                  await wait(1000);
+                }
+                await wait(1600);
+                await snap(mpage, "tune_05_mobile.png");
+                await mctx.close();
+
+                fs.writeFileSync("report.json", JSON.stringify({ errors, logs }, null, 2));
+              } finally {
+                fs.writeFileSync("playtest.log", logs.join("\n"));
+                await browser.close();
+                server.close();
+              }
+            });
+          ' || true
+
+      - name: Push screenshots to tmp-playtest-shots
+        if: always()
+        run: |
+          git config user.name "playtest-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git checkout --orphan tmp-playtest-shots
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          for f in playtest.log report.json tune_*.png; do
+            if [ -f "$f" ]; then git add -f "$f"; fi
+          done
+          git commit -m "chore: tuning verification screenshots" || true
+          git push --force origin tmp-playtest-shots
