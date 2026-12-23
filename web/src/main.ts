@@ -757,7 +757,7 @@ class GraniteEmpireGame {
 
     this.combat.update(dt);
     this.fx.update(dt);
-    this.board.update(dt);
+    this.board.update(dt, this.camera.position.z);
     this.camRig.update(dt);
     for (let i = 0; i < this.allRigs.length; i++) {
       this.allRigs[i].updateIdle(dt);

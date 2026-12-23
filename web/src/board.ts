@@ -52,6 +52,8 @@ export class TempleBoard {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly banners: THREE.Mesh[] = [];
   private readonly flames: THREE.Mesh[] = [];
+  private gopNorth: THREE.Group | null = null;
+  private gopSouth: THREE.Group | null = null;
   private readonly selectedRing: THREE.Mesh;
   private readonly checkRing: THREE.Mesh;
   private readonly lastFromTile: THREE.Mesh;
@@ -249,9 +251,10 @@ export class TempleBoard {
         gop.add(fin);
       }
       this.group.add(gop);
+      return gop;
     };
-    buildGopuram(-24.5, 0x5c362c); // Pandiyan North temple tower
-    buildGopuram( 24.5, 0x8f6239); // Chola South temple tower
+    this.gopNorth = buildGopuram(-24.5, 0x5c362c); // Pandiyan North temple tower
+    this.gopSouth = buildGopuram( 24.5, 0x8f6239); // Chola South temple tower
 
     // Standing brass temple oil lamps (kuththu vilakku / braziers)
     const bowlMat = new THREE.MeshStandardMaterial({ color: 0x8f6729, roughness: 0.44, metalness: 0.72 });
@@ -384,8 +387,10 @@ export class TempleBoard {
     this.rimLight.intensity = q === 2 ? 0.44 : 0.36;
   }
 
-  update(dt: number): void {
+  update(dt: number, camZ = 0): void {
     this.elapsed += dt;
+    if (this.gopSouth) this.gopSouth.visible = camZ < 17;
+    if (this.gopNorth) this.gopNorth.visible = camZ > -17;
     for (let i = 0; i < this.flames.length; i++) {
       const f = this.flames[i];
       const s = 0.92 + Math.sin(this.elapsed * 9 + i * 1.7) * 0.14;
