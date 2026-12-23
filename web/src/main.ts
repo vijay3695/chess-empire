@@ -775,35 +775,4 @@ class GraniteEmpireGame {
 }
 
 const game = new GraniteEmpireGame();
-(window as unknown as { __pt?: unknown }).__pt = {
-  setCam: (px: number, py: number, pz: number, tx: number, ty: number, tz: number) => {
-    const g = game as unknown as {
-      camera: THREE.PerspectiveCamera;
-      camRig: { controls: { target: THREE.Vector3; update: () => void }; applyPreset: (...a: unknown[]) => void };
-    };
-    g.camRig.controls.target.set(tx, ty, tz);
-    g.camera.position.set(px, py, pz);
-    (g.camRig as unknown as { goalPos: unknown; goalTarget: unknown }).goalPos = null;
-    (g.camRig as unknown as { goalPos: unknown; goalTarget: unknown }).goalTarget = null;
-    g.camRig.controls.update();
-  },
-  setPvp: () => {
-    const g = game as unknown as { config: { vsAi: boolean }; aiReqId: number; aiThinking: boolean };
-    g.config.vsAi = false;
-    g.aiReqId++;
-    g.aiThinking = false;
-  },
-  move: (from: string, to: string) => {
-    const g = game as unknown as { executeMove: (f: string, t: string, p?: undefined, fast?: boolean) => Promise<void> };
-    return g.executeMove(from, to, undefined, false);
-  },
-  spawnBloodTest: (x: number, z: number) => {
-    const g = game as unknown as { fx: { spawnBlood: (p: THREE.Vector3, d: THREE.Vector3, h: boolean) => void } };
-    g.fx.spawnBlood(new THREE.Vector3(x, 1.15, z), new THREE.Vector3(0.45, 0.2, -0.88), true);
-  },
-  status: () => {
-    const g = game as unknown as { chess: { fen: () => string; turn: () => string }; allRigs: unknown[]; animating: boolean };
-    return { fen: g.chess.fen(), turn: g.chess.turn(), pieces: g.allRigs.length, animating: g.animating };
-  },
-};
 window.addEventListener('beforeunload', () => game.dispose());
