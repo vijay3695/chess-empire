@@ -788,8 +788,10 @@ const game = new GraniteEmpireGame();
     g.camRig.controls.update();
   },
   setPvp: () => {
-    const g = game as unknown as { config: { mode: string }; aiWorker?: { terminate: () => void } };
-    g.config.mode = 'pvp';
+    const g = game as unknown as { config: { vsAi: boolean }; aiReqId: number; aiThinking: boolean };
+    g.config.vsAi = false;
+    g.aiReqId++;
+    g.aiThinking = false;
   },
   move: (from: string, to: string) => {
     const g = game as unknown as { executeMove: (f: string, t: string, p?: undefined, fast?: boolean) => Promise<void> };

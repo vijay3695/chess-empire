@@ -85,19 +85,21 @@ jobs:
                 await wait(600);
                 await snap(page, "shot_03_chola_ele_chariot.png");
 
-                await page.evaluate(() => window.__pt.setCam(2.8, 3.0, 11.6, 0.5, 1.25, 7.0));
+                // Front-angle closeup looking straight at Chola faces, crowns, shields, spears, knight & chariot crew!
+                await page.evaluate(() => window.__pt.setCam(-1.5, 2.7, 1.6, -1.8, 1.25, 7.0));
                 await wait(600);
-                await snap(page, "shot_04_chola_royals.png");
+                await snap(page, "shot_04_chola_front.png");
 
+                // Side closeup of Pandiyan black chariot, knight, elephant howdah, mahout, king & queen!
                 await page.evaluate(() => window.__pt.setCam(-8.2, 3.4, -11.4, -4.4, 1.45, -7.0));
                 await wait(600);
                 await snap(page, "shot_05_pandiyan_ele_chariot.png");
 
-                await page.evaluate(() => window.__pt.setCam(3.0, 3.0, -11.6, 0.5, 1.25, -7.0));
+                await page.evaluate(() => window.__pt.setCam(2.5, 2.7, -1.6, 1.2, 1.25, -7.0));
                 await wait(600);
-                await snap(page, "shot_06_pandiyan_royals.png");
+                await snap(page, "shot_06_pandiyan_front.png");
 
-                // Test PvP move + capture e4 d5 exd5
+                // Test PvP move + capture e4 d5 exd5 + verify organic blood streaks/mist/splatter!
                 await page.evaluate(() => window.__pt.setPvp());
                 await page.evaluate(() => { window.__pt.move("e2", "e4"); });
                 for (let i = 0; i < 30; i++) {
@@ -114,12 +116,20 @@ jobs:
                 await page.evaluate(() => { window.__pt.move("e4", "d5"); });
                 await wait(1600);
                 await snap(page, "shot_07_combat_mid.png");
-                await wait(1500);
-                await snap(page, "shot_08_combat_kill.png");
-                await page.evaluate(() => window.__pt.setCam(2.0, 5.2, 3.0, -1.0, 0.3, -1.0));
-                await wait(600);
-                await snap(page, "shot_09_blood_closeup.png");
+                await page.evaluate(() => window.__pt.setCam(2.4, 3.8, 3.2, -1.0, 0.7, -1.0));
+                await page.evaluate(() => window.__pt.spawnBloodTest(-1.0, -1.0));
+                await wait(120);
+                await snap(page, "shot_08_blood_burst.png");
+                await wait(1200);
+                await snap(page, "shot_09_blood_decal.png");
                 log("ALL DESKTOP SHOTS DONE");
+
+                // Mobile portrait viewport check
+                const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+                const mpage = await mctx.newPage();
+                await mpage.goto(url, { waitUntil: "commit", timeout: 30000 });
+                await wait(5500);
+                await snap(mpage, "shot_10_mobile.png");
 
                 fs.writeFileSync("report.json", JSON.stringify({ errors, logs }, null, 2));
               } catch (e) {

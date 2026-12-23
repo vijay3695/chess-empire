@@ -248,7 +248,8 @@ export class PieceModelLibrary {
       crown?: 'king' | 'queen' | null;
     }
   ): { weaponNode: THREE.Object3D | null; rightHandSocket: THREE.Object3D | null } {
-    const headSocket = findFirstByName(biped, ['prop-head', 'head']);
+    // Attach head, headgear, and crown directly to upright 'head' bone (NOT -90°-rotated 'prop-head'!)
+    const headSocket = findFirstByName(biped, ['head']);
     if (headSocket) {
       const head = this.cloneStatic(opts.headModel);
       applyMaterial(head, mats.getZeroAdMat(opts.headTex, { roughness: 0.72, metalness: 0.02 }));
@@ -301,7 +302,6 @@ export class PieceModelLibrary {
             colorTint: color === 'b' ? 0xd2d4d8 : 0xffffff,
           })
         );
-        // Align blade straight out of fist along local grip axis
         sword.rotation.set(Math.PI * 0.5, 0, 0);
         rightHandSocket.add(sword);
         weaponNode = sword;
@@ -322,6 +322,9 @@ export class PieceModelLibrary {
           doubleSide: true,
         })
       );
+      // Scale shields slightly trim & rotate +90° X to stand vertically outward on forearm!
+      shield.scale.setScalar(0.82);
+      shield.rotation.set(Math.PI * 0.5, 0, 0);
       shieldSocket.add(shield);
     }
 
@@ -497,10 +500,10 @@ export class PieceModelLibrary {
       bodyAnchor = rider;
       const saddle = findFirstByName(horse, ['prop_rider', 'prop_saddle']);
       if (saddle) {
-        // Align rider upright inside horse saddle socket!
-        rider.position.set(0, -0.45, 0);
-        rider.rotation.set(-Math.PI * 0.5, 0, Math.PI);
-        rider.scale.setScalar(0.95);
+        // prop_rider socket has Z = world +Y (up), -Y = world +Z (forward); +90° X stands rider upright facing forward!
+        rider.position.set(0, 0.15, -1.55);
+        rider.rotation.set(Math.PI * 0.5, 0, 0);
+        rider.scale.setScalar(1.0);
         saddle.add(rider);
       } else {
         rider.position.set(0, 1.0, 0.08);
@@ -528,7 +531,8 @@ export class PieceModelLibrary {
           metalness: 0.24,
         })
       );
-      chariot.scale.setScalar(0.26);
+      chariot.scale.setScalar(0.24);
+      chariot.position.set(0, 0, 0.20);
       mountAnchor = chariot;
       rootModel.add(chariot);
       addMixer(chariot, {
@@ -556,7 +560,7 @@ export class PieceModelLibrary {
             colorTint: color === 'b' ? 0xc2c2c6 : 0xf6f2ea,
           })
         );
-        // Chariot horse sockets are rotated -90° around X in glTF export -> rotate horse upright facing +Z!
+        // Chariot sockets are rotated -90° around X in glTF export -> +90° X stands upright facing +Z!
         h.rotation.set(Math.PI * 0.5, 0, 0);
         h.scale.setScalar(0.86);
         hs.add(h);
@@ -572,7 +576,7 @@ export class PieceModelLibrary {
         });
       }
 
-      // Charioteer driver
+      // Charioteer driver (rotate +90° X to stand upright on chariot floor!)
       const drvSocket = findFirstByName(chariot, ['prop_driver2', 'prop_driver1']);
       if (drvSocket) {
         const drv = this.cloneSkinned('m_tunic_short');
@@ -588,6 +592,7 @@ export class PieceModelLibrary {
           weapon: null,
           shield: null,
         });
+        drv.rotation.set(Math.PI * 0.5, 0, 0);
         drvSocket.add(drv);
         addMixer(drv, {
           idle: 'chariot_crew_idle',
@@ -622,6 +627,7 @@ export class PieceModelLibrary {
         weaponNode = wg.weaponNode;
         rightHandSocket = wg.rightHandSocket;
         bodyAnchor = war;
+        war.rotation.set(Math.PI * 0.5, 0, 0);
         ridSocket.add(war);
         addMixer(war, {
           idle: 'chariot_crew_idle',
@@ -660,7 +666,7 @@ export class PieceModelLibrary {
         celebrate: 'elephant_attack',
       });
 
-      // Ornate armored Howdah turret on prop-turret
+      // Ornate armored Howdah turret on prop-turret (+90° X maps Y-up -> socket Z-up = world +Y!)
       const turretSocket = findFirstByName(ele, ['prop-turret']);
       if (turretSocket) {
         const howdah = this.cloneStatic('maur_hero_howdah');
@@ -674,8 +680,8 @@ export class PieceModelLibrary {
             doubleSide: true,
           })
         );
-        // prop-turret bone points along flipped Y/Z in glTF export -> seat upright cleanly on back
-        howdah.rotation.set(0, Math.PI, 0);
+        howdah.rotation.set(Math.PI * 0.5, 0, 0);
+        howdah.position.set(0, -0.35, -0.78);
         turretSocket.add(howdah);
       }
 
@@ -698,7 +704,8 @@ export class PieceModelLibrary {
         weaponNode = dg.weaponNode;
         rightHandSocket = dg.rightHandSocket;
         bodyAnchor = drv;
-        drv.rotation.set(Math.PI * 0.5, 0, Math.PI);
+        drv.rotation.set(Math.PI * 0.5, 0, 0);
+        drv.position.set(0, 0.2, -1.6);
         riderSocket.add(drv);
         addMixer(drv, {
           idle: 'driver_idle',
