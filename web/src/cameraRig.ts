@@ -52,8 +52,7 @@ export class CameraRig {
     this.focusActive = false;
     const sgn = side === 'w' ? 1 : -1;
     const aspect = this.camera.aspect || 1;
-    // Widen camera distance on portrait phones so files a..h (including both chariots) are never cropped!
-    const portraitScale = aspect < 1 ? Math.min(2.15, 1.02 / aspect * 0.92) : 1.0;
+    const portraitScale = aspect < 1 ? Math.min(2.15, (1.02 / aspect) * 0.92) : 1.0;
     let p: THREE.Vector3;
     let t: THREE.Vector3;
 
@@ -61,14 +60,21 @@ export class CameraRig {
       p = new THREE.Vector3(0, 23.0 * portraitScale, 0.9 * sgn);
       t = new THREE.Vector3(0, 0, 0);
     } else if (preset === 'cinematic') {
-      p = new THREE.Vector3(9.5 * sgn * Math.max(1, portraitScale * 0.8), 8.2 * portraitScale * 0.85, 16.5 * sgn * portraitScale * 0.92);
+      p = new THREE.Vector3(
+        9.5 * sgn * Math.max(1, portraitScale * 0.8),
+        8.2 * portraitScale * 0.85,
+        16.5 * sgn * portraitScale * 0.92
+      );
       t = new THREE.Vector3(0, 1.2, -0.8 * sgn);
     } else if (preset === 'free') {
-      p = new THREE.Vector3(12.2 * sgn * Math.max(1, portraitScale * 0.85), 11.8 * portraitScale * 0.9, 14.5 * sgn * portraitScale * 0.92);
+      p = new THREE.Vector3(
+        12.2 * sgn * Math.max(1, portraitScale * 0.85),
+        11.8 * portraitScale * 0.9,
+        14.5 * sgn * portraitScale * 0.92
+      );
       t = new THREE.Vector3(0, 0.8, 0);
     } else {
-      // Tactical view slightly lower/wider so both armies AND stepped Dravidian Gopuram towers read heroically
-      p = new THREE.Vector3(0, (aspect < 1 ? 14.5 : 12.6) * portraitScale * 0.96, 18.6 * sgn * portraitScale);
+      p = new THREE.Vector3(0, (aspect < 1 ? 14.5 : 12.2) * portraitScale * 0.96, 18.2 * sgn * portraitScale);
       t = new THREE.Vector3(0, 0.9, -0.8 * sgn);
     }
 
@@ -84,7 +90,16 @@ export class CameraRig {
     }
   }
 
-  focusDuel(attackerPos: THREE.Vector3, targetPos: THREE.Vector3, wide = false): void {
+  /**
+   * Score candidate camera spots around the duel midpoint and choose the clearest unobstructed angle
+   * so intervening pawns/elephants NEVER block the fight!
+   */
+  focusDuel(
+    attackerPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    wide = false,
+    blockers: THREE.Vector3[] = []
+  ): void {
     this.focusActive = true;
     const mid = attackerPos.clone().lerp(targetPos, 0.52);
     const dir = targetPos.clone().sub(attackerPos);
@@ -92,21 +107,80 @@ export class CameraRig {
     if (dir.lengthSq() < 0.001) dir.set(0, 0, -1);
     dir.normalize();
     const perp = new THREE.Vector3(-dir.z, 0, dir.x);
-    if (mid.clone().add(perp).lengthSq() > mid.clone().sub(perp).lengthSq()) {
-      perp.negate();
+
+    const aspect = this.camera.aspect || 1;
+    const portraitBoost = aspect < 1 ? 1.32 : 1.0;
+    const dist = (wide ? 10.6 : 7.6) * portraitBoost;
+    const height = (wide ? 6.4 : 4.7) * portraitBoost;
+    const targetPt = new THREE.Vector3(mid.x, wide ? 1.75 : 1.25, mid.z);
+
+    // Evaluate 4 flanking angles and pick the one with zero/minimum intervening pieces
+    const candidates: THREE.Vector3[] = [
+      mid.clone().addScaledVector(perp, dist).addScaledVector(dir, -1.6),
+      mid.clone().addScaledVector(perp, -dist).addScaledVector(dir, -1.6),
+      mid.clone().addScaledVector(perp, dist * 0.78).addScaledVector(dir, 2.2),
+      mid.clone().addScaledVector(perp, -dist * 0.78).addScaledVector(dir, 2.2),
+    ];
+
+    let bestPos = candidates[0];
+    let bestScore = Infinity;
+
+    for (const c of candidates) {
+      c.y = height;
+      // Keep inside courtyard walls so pillars/gopurams don't clip lens
+      c.x = THREE.MathUtils.clamp(c.x, -16.5, 16.5);
+      c.z = THREE.MathUtils.clamp(c.z, -16.5, 16.5);
+      const ray = new THREE.Vector3().subVectors(targetPt, c);
+      const rayLen = ray.length();
+      if (rayLen < 0.1) continue;
+      const rayDir = ray.divideScalar(rayLen);
+
+      let penalty = c.length() * 0.08;
+      // Slightly prefer side closer to current player side so orientation stays intuitive
+      const playerZ = this.side === 'w' ? 1 : -1;
+      if (c.z * playerZ < 0) penalty += 1.4;
+
+      for (const b of blockers) {
+        if (b.distanceTo(attackerPos) < 0.4 || b.distanceTo(targetPos) < 0.4) continue;
+        const toB = new THREE.Vector3(b.x - c.x, 1.4 - c.y, b.z - c.z);
+        const proj = toB.dot(rayDir);
+        if (proj > 0.5 && proj < rayLen - 0.8) {
+          const perpDist = toB.addScaledVector(rayDir, -proj).length();
+          if (perpDist < 2.1) {
+            penalty += (2.1 - perpDist) * 8.0;
+          }
+        }
+      }
+      if (penalty < bestScore) {
+        bestScore = penalty;
+        bestPos = c;
+      }
     }
-    const dist = wide ? 9.6 : 6.6;
-    const height = wide ? 5.6 : 3.8;
-    this.goalTarget = new THREE.Vector3(mid.x, wide ? 1.85 : 1.25, mid.z);
-    this.goalPos = mid.clone().addScaledVector(perp, dist).addScaledVector(dir, -1.8);
-    this.goalPos.y = height;
+
+    this.goalTarget = targetPt;
+    this.goalPos = bestPos;
+  }
+
+  /** Wait until camera is comfortably framed on the duel before strikes begin! */
+  isSettled(threshold = 1.15): boolean {
+    if (!this.goalPos || !this.goalTarget) return true;
+    return (
+      this.camera.position.distanceTo(this.goalPos) < threshold &&
+      this.controls.target.distanceTo(this.goalTarget) < threshold * 0.6
+    );
   }
 
   focusArrowVolley(kingPos: THREE.Vector3, attackerSide: PieceColor): void {
     this.focusActive = true;
     const sgn = attackerSide === 'w' ? -1 : 1;
-    this.goalTarget = new THREE.Vector3(kingPos.x, 1.4, kingPos.z);
-    this.goalPos = new THREE.Vector3(kingPos.x + 6.2, 5.6, kingPos.z - sgn * 8.6);
+    const aspect = this.camera.aspect || 1;
+    const scale = aspect < 1 ? 1.3 : 1.0;
+    this.goalTarget = new THREE.Vector3(kingPos.x, 1.35, kingPos.z);
+    this.goalPos = new THREE.Vector3(
+      THREE.MathUtils.clamp(kingPos.x + (kingPos.x > 0 ? -7.2 : 7.2) * scale, -16, 16),
+      6.4 * scale,
+      THREE.MathUtils.clamp(kingPos.z - sgn * 9.8 * scale, -16, 16)
+    );
   }
 
   restoreAfterAction(): void {
@@ -123,10 +197,15 @@ export class CameraRig {
 
   update(dt: number): void {
     if (this.goalPos && this.goalTarget) {
-      const k = 1 - Math.exp(-dt * 4.8);
+      // Snappy lock-in during active combat so action is ALWAYS framed clearly!
+      const speed = this.focusActive ? 8.8 : 4.8;
+      const k = 1 - Math.exp(-dt * speed);
       this.camera.position.lerp(this.goalPos, k);
       this.controls.target.lerp(this.goalTarget, k);
-      if (this.camera.position.distanceTo(this.goalPos) < 0.08 && this.controls.target.distanceTo(this.goalTarget) < 0.08) {
+      if (
+        this.camera.position.distanceTo(this.goalPos) < 0.08 &&
+        this.controls.target.distanceTo(this.goalTarget) < 0.08
+      ) {
         if (!this.focusActive) {
           this.goalPos = null;
           this.goalTarget = null;

@@ -19,17 +19,8 @@ function easeInOutQuad(t: number): number {
   return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 }
 
-function easeOutBack(t: number): number {
-  const x = clamp01(t);
-  const c1 = 1.70158;
-  const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-}
-
 function yawTo(from: THREE.Vector3, to: THREE.Vector3): number {
-  const dx = to.x - from.x;
-  const dz = to.z - from.z;
-  return Math.atan2(dx, dz);
+  return Math.atan2(to.x - from.x, to.z - from.z);
 }
 
 function shortestAngleDiff(from: number, to: number): number {
@@ -49,6 +40,7 @@ interface ActiveAnim {
 export class CombatDirector {
   private readonly anims: ActiveAnim[] = [];
   private generation = 0;
+  private hitStopTimer = 0;
 
   constructor(
     private readonly fx: FxSystem,
@@ -59,6 +51,7 @@ export class CombatDirector {
 
   cancelAll(): void {
     this.generation++;
+    this.hitStopTimer = 0;
     const copy = this.anims.splice(0, this.anims.length);
     for (const a of copy) {
       a.resolve();
@@ -69,7 +62,20 @@ export class CombatDirector {
     return this.generation;
   }
 
+  /** Brief freeze-frame on heavy clashes/kills so strikes feel weighty & cinematic. */
+  isHitStopped(): boolean {
+    return this.hitStopTimer > 0;
+  }
+
+  private triggerHitStop(sec = 0.065): void {
+    this.hitStopTimer = Math.max(this.hitStopTimer, sec);
+  }
+
   update(dt: number): void {
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      return;
+    }
     for (let i = this.anims.length - 1; i >= 0; i--) {
       const a = this.anims[i];
       a.elapsed += dt;
@@ -96,28 +102,16 @@ export class CombatDirector {
     return this.tween(duration, () => undefined);
   }
 
-  private applyWalkStride(rig: PieceRig, phase: number, amp = 1): void {
-    const s = Math.sin(phase) * amp;
-    if (rig.leftLeg && rig.rightLeg) {
-      rig.leftLeg.rotation.x = s * 0.42;
-      rig.rightLeg.rotation.x = -s * 0.42;
+  /** Guarantee camera finishes framing the clash BEFORE any strike swings! */
+  private async waitForCameraFrame(maxWait = 0.56): Promise<void> {
+    const gen = this.generation;
+    let waited = 0;
+    while (waited < maxWait && !this.cam.isSettled(1.1) && this.generation === gen) {
+      await this.wait(0.05);
+      waited += 0.05;
     }
-    if (rig.leftArm && rig.rightArm && rig.type !== 'n') {
-      rig.leftArm.rotation.x = -s * 0.24;
-      rig.rightArm.rotation.x = s * 0.16;
-    }
-    if (rig.mountLegs.length === 4) {
-      rig.mountLegs[0].rotation.x = s * (rig.type === 'b' ? 0.26 : 0.48);
-      rig.mountLegs[3].rotation.x = s * (rig.type === 'b' ? 0.26 : 0.48);
-      rig.mountLegs[1].rotation.x = -s * (rig.type === 'b' ? 0.26 : 0.48);
-      rig.mountLegs[2].rotation.x = -s * (rig.type === 'b' ? 0.26 : 0.48);
-    }
-    if (rig.wheelL && rig.wheelR) {
-      rig.wheelL.rotation.x += 0.24 * amp;
-      rig.wheelR.rotation.x += 0.24 * amp;
-    }
-    if (rig.trunkPivot) {
-      rig.trunkPivot.rotation.x = Math.sin(phase * 0.7) * 0.22;
+    if (this.generation === gen && waited < 0.24) {
+      await this.wait(0.24 - waited);
     }
   }
 
@@ -137,11 +131,11 @@ export class CombatDirector {
     const speedDiv = fast ? 1.85 : 1.0;
 
     if (rig.type === 'n') {
-      // Cavalry warhorse heroic arc leap with couched spear
-      const dur = THREE.MathUtils.clamp((0.52 + dist * 0.05) / speedDiv, 0.28, 0.85);
+      const dur = THREE.MathUtils.clamp((0.56 + dist * 0.05) / speedDiv, 0.30, 0.88);
       const peakY = fast ? 1.45 : 2.15;
       const startYaw = rig.root.rotation.y;
       const dYaw = shortestAngleDiff(startYaw, faceYaw);
+      rig.playAnim('run', { loop: true, speed: 1.45, fade: 0.1 });
 
       await this.tween(dur, (t) => {
         if (this.generation !== gen) return;
@@ -149,19 +143,6 @@ export class CombatDirector {
         rig.root.position.lerpVectors(startPos, targetPos, p);
         rig.root.position.y = Math.sin(t * Math.PI) * peakY;
         rig.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.5));
-        if (rig.mountPivot) {
-          rig.mountPivot.rotation.x = Math.sin(t * Math.PI - Math.PI * 0.5) * -0.26;
-        }
-        if (rig.rightArm) {
-          rig.rightArm.rotation.x = 0.55 * Math.sin(t * Math.PI);
-        }
-        if (rig.mountLegs.length === 4) {
-          const ext = Math.sin(t * Math.PI);
-          rig.mountLegs[0].rotation.x = -0.68 * ext;
-          rig.mountLegs[1].rotation.x = -0.56 * ext;
-          rig.mountLegs[2].rotation.x = 0.62 * ext;
-          rig.mountLegs[3].rotation.x = 0.52 * ext;
-        }
       });
       if (this.generation !== gen) return;
       this.fx.spawnDust(targetPos, false);
@@ -169,22 +150,16 @@ export class CombatDirector {
       this.cam.addShake(0.14, 0.16);
       onLand?.();
     } else {
-      const dur = THREE.MathUtils.clamp((0.28 + dist * 0.068) / speedDiv, 0.22, 0.92);
+      const dur = THREE.MathUtils.clamp((0.30 + dist * 0.072) / speedDiv, 0.24, 0.96);
       const startYaw = rig.root.rotation.y;
       const dYaw = shortestAngleDiff(startYaw, faceYaw);
-      let phase = 0;
+      rig.playAnim(rig.type === 'r' ? 'run' : 'walk', { loop: true, speed: fast ? 1.9 : 1.35, fade: 0.1 });
 
-      await this.tween(dur, (t, dt) => {
+      await this.tween(dur, (t) => {
         if (this.generation !== gen) return;
-        phase += dt * (rig.type === 'b' ? 7.5 : 13.5);
         const p = easeInOutQuad(t);
         rig.root.position.lerpVectors(startPos, targetPos, p);
         rig.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 3.0));
-        if (rig.bodyRoot) {
-          rig.bodyRoot.position.y =
-            rig.getBasePos(rig.bodyRoot).y + Math.abs(Math.sin(phase)) * (rig.type === 'r' ? 0.02 : 0.06);
-        }
-        this.applyWalkStride(rig, phase, Math.sin(t * Math.PI));
       });
       if (this.generation !== gen) return;
       if (rig.type === 'b' || rig.type === 'r') {
@@ -194,7 +169,6 @@ export class CombatDirector {
       onLand?.();
     }
 
-    // Smoothly turn back toward enemy army
     if (this.generation === gen) {
       const curYaw = rig.root.rotation.y;
       const backDiff = shortestAngleDiff(curYaw, rig.facingYaw);
@@ -207,57 +181,21 @@ export class CombatDirector {
   }
 
   /**
-   * SILENT Ally Victory Celebration: surviving allies lift weapons overhead & pump twice!
-   * NO audio calls — strictly silent per user request.
+   * SILENT Ally Victory Celebration: surviving allies play real 0 A.D. promotion weapon-pump anim!
+   * ZERO audio calls — strictly silent per user request.
    */
   triggerAlliesCelebrate(allies: PieceRig[], killerColor: PieceColor, attackerSq: string): void {
     const gen = this.generation;
     const survivors = allies.filter((p) => p.alive && p.color === killerColor && !p.busy);
 
     survivors.forEach((ally, idx) => {
-      const isKiller = ally.square === attackerSq;
-      const delay = isKiller ? 0.05 : 0.06 + (idx % 6) * 0.045;
+      const delay = ally.square === attackerSq ? 0.04 : 0.08 + (idx % 6) * 0.05;
       void (async () => {
         await this.wait(delay);
         if (this.generation !== gen || !ally.alive || ally.busy) return;
         ally.busy = true;
-        const baseRight = ally.getBaseRot(ally.rightArm);
-        const baseWep = ally.getBaseRot(ally.weaponNode);
-        const baseLeft = ally.getBaseRot(ally.leftArm);
-        const baseTrunk = ally.getBaseRot(ally.trunkPivot);
-        const baseMount = ally.getBaseRot(ally.mountPivot);
-        const baseBodyY = ally.getBasePos(ally.bodyRoot).y;
-
-        await this.tween(1.18, (t) => {
-          if (this.generation !== gen || !ally.alive) return;
-          // Lift swiftly, pump twice proudly overhead, settle back cleanly
-          let lift = 0;
-          if (t < 0.22) lift = easeOutBack(t / 0.22);
-          else if (t < 0.78) lift = 1.0 + Math.sin(((t - 0.22) / 0.56) * Math.PI * 4) * 0.16;
-          else lift = 1.0 - easeInOutQuad((t - 0.78) / 0.22);
-
-          if (ally.rightArm) {
-            // Raise right arm skyward & counter-tilt wrist so blade/spear points straight up!
-            ally.rightArm.rotation.x = baseRight.x - 2.38 * lift;
-            ally.rightArm.rotation.z = baseRight.z - 0.12 * lift;
-          }
-          if (ally.weaponNode && (ally.type === 'q' || ally.type === 'k')) {
-            ally.weaponNode.rotation.x = baseWep.x + 1.82 * Math.min(1, lift);
-          }
-          if (ally.leftArm) {
-            ally.leftArm.rotation.x = baseLeft.x - 0.55 * lift;
-          }
-          if (ally.bodyRoot && ally.type !== 'r') {
-            ally.bodyRoot.position.y = baseBodyY + Math.max(0, Math.sin(t * Math.PI * 4)) * (isKiller ? 0.10 : 0.055) * Math.min(1, lift);
-          }
-          if (ally.trunkPivot) {
-            ally.trunkPivot.rotation.x = baseTrunk.x - 0.95 * lift;
-          }
-          if (ally.mountPivot && ally.type === 'n') {
-            ally.mountPivot.rotation.x = baseMount.x - 0.24 * Math.max(0, lift);
-          }
-        });
-
+        const dur = Math.max(1.25, ally.playAnim('celebrate', { loop: false, speed: 1.0, fade: 0.12, clamp: false }));
+        await this.wait(Math.min(1.65, dur));
         if (this.generation === gen && ally.alive) {
           ally.resetPoseImmediate();
         }
@@ -266,8 +204,8 @@ export class CombatDirector {
   }
 
   /**
-   * SILENT Ally Shock Reaction: surviving allies flinch backward, duck heads, raise shields, turn toward fallen ally.
-   * NO audio calls — strictly silent per user request.
+   * SILENT Ally Shock Reaction: surviving allies turn sharply toward fallen ally & flinch back!
+   * ZERO audio calls — strictly silent per user request.
    */
   triggerAlliesShock(allies: PieceRig[], victimColor: PieceColor, fallenPos: THREE.Vector3): void {
     const gen = this.generation;
@@ -275,58 +213,35 @@ export class CombatDirector {
 
     survivors.forEach((ally) => {
       const dist = ally.root.position.distanceTo(fallenPos);
-      const delay = THREE.MathUtils.clamp(dist * 0.025, 0.02, 0.28);
+      const delay = THREE.MathUtils.clamp(dist * 0.025, 0.02, 0.25);
       const lookYaw = yawTo(ally.root.position, fallenPos);
       const startYaw = ally.root.rotation.y;
       const dYaw = shortestAngleDiff(startYaw, lookYaw);
-      const strength = THREE.MathUtils.clamp(1.15 - dist * 0.055, 0.5, 1.05);
+      const basePos = ally.root.position.clone();
+      const recoil = ally.root.position.clone().sub(fallenPos);
+      recoil.y = 0;
+      if (recoil.lengthSq() < 0.001) recoil.set(0, 0, ally.color === 'w' ? 1 : -1);
+      recoil.normalize();
+      const strength = THREE.MathUtils.clamp(1.15 - dist * 0.055, 0.45, 1.0);
 
       void (async () => {
         await this.wait(delay);
         if (this.generation !== gen || !ally.alive || ally.busy) return;
         ally.busy = true;
-        const baseBody = ally.getBaseRot(ally.bodyRoot);
-        const baseHead = ally.getBaseRot(ally.headPivot);
-        const baseLeft = ally.getBaseRot(ally.leftArm);
-        const baseRight = ally.getBaseRot(ally.rightArm);
-        const baseTrunk = ally.getBaseRot(ally.trunkPivot);
-        const basePos = ally.root.position.clone();
-        const recoil = ally.root.position.clone().sub(fallenPos);
-        recoil.y = 0;
-        if (recoil.lengthSq() < 0.001) recoil.set(0, 0, ally.color === 'w' ? 1 : -1);
-        recoil.normalize();
 
-        await this.tween(1.08, (t) => {
+        await this.tween(1.05, (t) => {
           if (this.generation !== gen || !ally.alive) return;
           let shock = 0;
           if (t < 0.16) shock = easeOutCubic(t / 0.16);
-          else if (t < 0.68) shock = 1.0 - (t - 0.16) * 0.18;
-          else shock = (1.0 - 0.52 * 0.18) * (1 - easeInOutQuad((t - 0.68) / 0.32));
-
-          const shudder = Math.sin(t * 48) * 0.03 * (1 - t) * strength;
+          else if (t < 0.68) shock = 1.0 - (t - 0.16) * 0.15;
+          else shock = (1.0 - 0.52 * 0.15) * (1 - easeInOutQuad((t - 0.68) / 0.32));
+          const shudder = Math.sin(t * 48) * 0.028 * (1 - t) * strength;
           ally.root.rotation.y = startYaw + dYaw * 0.65 * shock;
           ally.root.position.set(
-            basePos.x + recoil.x * 0.14 * shock * strength + shudder,
+            basePos.x + recoil.x * 0.18 * shock * strength + shudder,
             basePos.y,
-            basePos.z + recoil.z * 0.14 * shock * strength
+            basePos.z + recoil.z * 0.18 * shock * strength
           );
-          if (ally.bodyRoot) {
-            ally.bodyRoot.rotation.x = baseBody.x - 0.18 * shock * strength;
-          }
-          if (ally.headPivot) {
-            ally.headPivot.rotation.x = baseHead.x + 0.24 * shock * strength;
-          }
-          if (ally.leftArm) {
-            // Raise left shield arm tightly in front of chest/face defensively
-            ally.leftArm.rotation.x = baseLeft.x - 1.15 * shock * strength;
-            ally.leftArm.rotation.z = baseLeft.z - 0.22 * shock * strength;
-          }
-          if (ally.rightArm) {
-            ally.rightArm.rotation.x = baseRight.x - 0.22 * shock * strength;
-          }
-          if (ally.trunkPivot) {
-            ally.trunkPivot.rotation.x = baseTrunk.x - 0.48 * shock * strength;
-          }
         });
 
         if (this.generation === gen && ally.alive) {
@@ -337,7 +252,11 @@ export class CombatDirector {
     });
   }
 
-  private async defeatNormal(victim: PieceRig, attackerPos: THREE.Vector3): Promise<void> {
+  /**
+   * Real skeletal death collapse using 0 A.D. death_a / death_b / horse_death / chariot_death clips!
+   * Holds the fallen body clearly visible on granite before gentle dignified sink.
+   */
+  private async defeatRealSkeletal(victim: PieceRig, attackerPos: THREE.Vector3): Promise<void> {
     const gen = this.generation;
     victim.alive = false;
     victim.busy = true;
@@ -346,49 +265,60 @@ export class CombatDirector {
     if (hitDir.lengthSq() < 0.001) hitDir.set(0, 0, 1);
     hitDir.normalize();
     const startPos = victim.root.position.clone();
-    const startRot = victim.root.rotation.clone();
 
-    await this.tween(0.68, (t) => {
+    const clipDur = victim.playAnim(Math.random() < 0.5 ? 'death' : 'death2', {
+      loop: false,
+      speed: 0.92,
+      fade: 0.08,
+      clamp: true,
+    });
+    const fallDur = Math.max(1.05, Math.min(1.55, clipDur));
+
+    await this.tween(fallDur, (t) => {
       if (this.generation !== gen) return;
-      const e = easeOutCubic(t);
+      const push = easeOutCubic(Math.min(1, t * 2.2));
       victim.root.position.set(
-        startPos.x + hitDir.x * 0.45 * e,
-        startPos.y + Math.sin(Math.min(1, t * 2) * Math.PI) * 0.18,
-        startPos.z + hitDir.z * 0.45 * e
+        startPos.x + hitDir.x * 0.34 * push,
+        startPos.y,
+        startPos.z + hitDir.z * 0.34 * push
       );
-      victim.root.rotation.x = startRot.x - 1.48 * Math.pow(t, 1.35);
-      victim.root.rotation.z = startRot.z + 0.28 * e;
-      if (victim.rightArm) victim.rightArm.rotation.x = -0.6 * e;
-      if (victim.leftArm) victim.leftArm.rotation.x = -0.45 * e;
     });
     if (this.generation !== gen) return;
-    this.fx.spawnDust(victim.root.position, false);
-    await this.tween(0.28, (t) => {
-      victim.root.scale.setScalar(1 - easeInOutQuad(t) * 0.99);
+    victim.markDeadFrozen();
+    this.fx.spawnDust(victim.root.position, victim.type === 'n' || victim.type === 'r');
+
+    // Dramatic beat so the player clearly sees the fallen body & organic blood splatter!
+    await this.wait(0.75);
+    if (this.generation !== gen) return;
+
+    const endY = victim.root.position.y;
+    await this.tween(0.45, (t) => {
+      if (this.generation !== gen) return;
+      victim.root.position.y = endY - easeInOutQuad(t) * 1.1;
     });
     victim.root.visible = false;
+    victim.clearEmbedded();
   }
 
   /**
-   * SPECIAL ELEPHANT TAKEDOWN:
-   * - Never killed in one strike!
-   * - ANY attacker uses a spear (Queens/Kings temporarily swap sword -> Royal War Spear!).
-   * - Strike #1 wounds & embeds Spear #1; Elephant trumpets, staggers, stays STANDING!
-   * - Strike #2 embeds fatal Spear #2 deep into flank/chest.
-   * - Elephant dies slowly falling (~2.85s): stagger -> knees buckle -> massive sideways collapse -> solemn stillness.
+   * SPECIAL 2-SPEAR ELEPHANT TAKEDOWN:
+   * - Never killed in 1 strike! ANY attacker uses a spear (Queen/King swap sword -> Royal War Spear).
+   * - Strike #1 wounds & embeds spear #1; Elephant trumpets, plays attack recoil, stays STANDING!
+   * - Strike #2 embeds fatal spear #2 -> real 0 A.D. elephant_asian_death.glb slow collapse!
    */
   private async playElephantTakedown(
     attacker: PieceRig,
     victim: PieceRig,
     targetPos: THREE.Vector3,
-    cinematic: boolean
+    cinematic: boolean,
+    allPieces: PieceRig[]
   ): Promise<void> {
     const gen = this.generation;
     const startPos = attacker.root.position.clone();
     const faceYaw = yawTo(startPos, targetPos);
     const victimFace = yawTo(targetPos, startPos);
     const toTarget = targetPos.clone().sub(startPos).normalize();
-    const stopPos = targetPos.clone().addScaledVector(toTarget, -2.55);
+    const stopPos = targetPos.clone().addScaledVector(toTarget, -2.75);
     stopPos.y = 0;
     const dist = startPos.distanceTo(stopPos);
 
@@ -398,25 +328,24 @@ export class CombatDirector {
     attacker.setTemporarySpear(true, spearMats);
 
     if (cinematic) {
-      this.cam.focusDuel(startPos, targetPos, true);
+      this.cam.focusDuel(startPos, targetPos, true, allPieces.filter((p) => p.alive).map((p) => p.root.position));
+      await this.waitForCameraFrame(0.58);
+      if (this.generation !== gen) return;
     }
 
     this.audio.playCharge(attacker.type);
 
-    // Move attacker to spear-throwing / melee flank range
     const startYaw = attacker.root.rotation.y;
     const dYaw = shortestAngleDiff(startYaw, faceYaw);
     const vStartYaw = victim.root.rotation.y;
     const vdYaw = shortestAngleDiff(vStartYaw, victimFace);
     if (dist > 0.35) {
-      let phase = 0;
-      await this.tween(Math.min(0.65, 0.25 + dist * 0.08), (t, dt) => {
+      attacker.playAnim(attacker.type === 'n' ? 'run' : 'walk', { loop: true, speed: 1.4, fade: 0.1 });
+      await this.tween(Math.min(0.65, 0.25 + dist * 0.08), (t) => {
         if (this.generation !== gen) return;
-        phase += dt * 12;
         attacker.root.position.lerpVectors(startPos, stopPos, easeInOutQuad(t));
         attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.6));
         victim.root.rotation.y = vStartYaw + vdYaw * easeOutCubic(Math.min(1, t * 2.0));
-        this.applyWalkStride(attacker, phase, 0.9);
       });
     } else {
       attacker.root.rotation.y = faceYaw;
@@ -425,65 +354,53 @@ export class CombatDirector {
     if (this.generation !== gen) return;
 
     // ─── STRIKE #1: WOUNDING SPEAR (Elephant STAYS STANDING!) ───
-    await this.tween(0.24, (t) => {
-      if (this.generation !== gen) return;
-      if (attacker.rightArm) attacker.rightArm.rotation.x = -1.78 * easeOutCubic(t);
-    });
+    attacker.playAnim('attack', { loop: false, speed: 1.15, fade: 0.08, clamp: false });
+    await this.wait(0.28);
+    if (this.generation !== gen) return;
     this.audio.playSpearThrow();
 
-    const s1From = attacker.getHitPoint(1.55).addScaledVector(toTarget, 0.55);
+    const s1From = attacker.getHitPoint(1.5).addScaledVector(toTarget, 0.55);
     const sidePerp = new THREE.Vector3(-toTarget.z, 0, toTarget.x);
-    const s1To = targetPos.clone().add(new THREE.Vector3(0, 1.96, 0)).addScaledVector(sidePerp, 0.36).addScaledVector(toTarget, -0.45);
-    const s1Promise = this.fx.flySpear(s1From, s1To, spearMats, attacker.type === 'n' ? 0.28 : 0.32, attacker.type === 'n' ? 1.2 : 0.85);
-
-    // If Knight, rear and drive forward; others follow through throw
-    await this.tween(0.22, (t) => {
-      if (this.generation !== gen) return;
-      if (attacker.rightArm) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(-1.78, 0.72, easeOutCubic(t));
-    });
-    const spear1 = await s1Promise;
+    const s1To = targetPos
+      .clone()
+      .add(new THREE.Vector3(0, 1.82, 0))
+      .addScaledVector(sidePerp, 0.42)
+      .addScaledVector(toTarget, -0.45);
+    const spear1 = await this.fx.flySpear(s1From, s1To, spearMats, 0.32, 0.85);
     if (this.generation !== gen) {
       this.fx.releaseProjectile(spear1);
       return;
     }
+
     victim.attachEmbedded(spear1, true);
     this.audio.playSpearImpact();
-    this.audio.play('elephant', 0.85, 0.08);
+    this.audio.play('elephant', 0.92, 0.06);
     this.fx.spawnSparks(s1To, toTarget.clone().negate(), 12);
     this.fx.spawnBlood(s1To, toTarget, false);
     this.fx.spawnShockwave(targetPos, false, false);
-    this.cam.addShake(0.26, 0.25);
+    this.cam.addShake(0.28, 0.25);
+    this.triggerHitStop(0.065);
 
-    // Elephant reels in pain, raises trunk high, stomps hard — DOES NOT DIE!
-    const vBaseMount = victim.getBaseRot(victim.mountPivot);
-    const vBaseTrunk = victim.getBaseRot(victim.trunkPivot);
-    await this.tween(0.76, (t) => {
-      if (this.generation !== gen) return;
-      const recoil = Math.sin(t * Math.PI);
-      if (victim.mountPivot) {
-        victim.mountPivot.rotation.x = vBaseMount.x - 0.22 * recoil;
-        victim.mountPivot.rotation.z = Math.sin(t * 20) * 0.08 * (1 - t);
-      }
-      if (victim.trunkPivot) {
-        victim.trunkPivot.rotation.x = vBaseTrunk.x - 1.18 * recoil;
-      }
-      if (attacker.rightArm) {
-        attacker.rightArm.rotation.x = THREE.MathUtils.lerp(0.72, -1.85, easeInOutQuad(t));
-      }
-    });
+    // Elephant rears/attacks in wounded rage — DOES NOT DIE on Strike #1!
+    victim.playAnim('attack', { loop: false, speed: 1.0, fade: 0.1, clamp: false });
+    await this.wait(1.05);
     if (this.generation !== gen) return;
     this.fx.spawnDust(targetPos, true);
 
-    // ─── STRIKE #2: FATAL SPEAR (Knight leaps mid-air; others hurl/thrust spear #2!) ───
+    // ─── STRIKE #2: FATAL SPEAR ───
+    attacker.playAnim('attack2', { loop: false, speed: 1.15, fade: 0.08, clamp: false });
     this.audio.playSpearThrow();
-    const s2From = attacker.getHitPoint(1.62).addScaledVector(toTarget, 0.55);
-    const s2To = targetPos.clone().add(new THREE.Vector3(0, 1.76, 0)).addScaledVector(sidePerp, -0.32).addScaledVector(toTarget, -0.38);
+    const s2From = attacker.getHitPoint(1.55).addScaledVector(toTarget, 0.55);
+    const s2To = targetPos
+      .clone()
+      .add(new THREE.Vector3(0, 1.66, 0))
+      .addScaledVector(sidePerp, -0.35)
+      .addScaledVector(toTarget, -0.38);
 
     let spear2: THREE.Group;
     if (attacker.type === 'n') {
-      // Knight leaps heroically forward and drives spear #2 mid-air!
       const leapStart = attacker.root.position.clone();
-      const landSpot = targetPos.clone().addScaledVector(toTarget, -1.7);
+      const landSpot = targetPos.clone().addScaledVector(toTarget, -1.85);
       landSpot.y = 0;
       const spear2Promise = this.fx.flySpear(
         leapStart.clone().add(new THREE.Vector3(0, 2.2, 0)),
@@ -495,17 +412,12 @@ export class CombatDirector {
       await this.tween(0.46, (t) => {
         if (this.generation !== gen) return;
         attacker.root.position.lerpVectors(leapStart, landSpot, easeInOutQuad(t));
-        attacker.root.position.y = Math.sin(t * Math.PI) * 2.25;
-        if (attacker.rightArm) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(-1.4, 1.15, t);
+        attacker.root.position.y = Math.sin(t * Math.PI) * 2.2;
       });
       spear2 = await spear2Promise;
     } else {
-      const spear2Promise = this.fx.flySpear(s2From, s2To, spearMats, 0.30, 0.55);
-      await this.tween(0.24, (t) => {
-        if (this.generation !== gen) return;
-        if (attacker.rightArm) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(-1.85, 0.92, easeOutCubic(t));
-      });
-      spear2 = await spear2Promise;
+      await this.wait(0.22);
+      spear2 = await this.fx.flySpear(s2From, s2To, spearMats, 0.30, 0.58);
     }
     if (this.generation !== gen) {
       this.fx.releaseProjectile(spear2);
@@ -518,82 +430,49 @@ export class CombatDirector {
     this.fx.spawnBlood(s2To, toTarget, true);
     this.fx.spawnSparks(s2To, toTarget.clone().negate(), 16);
     this.fx.spawnShockwave(targetPos, true, true);
-    this.cam.addShake(0.42, 0.38);
+    this.cam.addShake(0.45, 0.38);
+    this.triggerHitStop(0.085);
 
-    // ─── SLOW DRAMATIC FALLING DEATH (~2.85s) ───
+    // ─── REAL 0 A.D. ELEPHANT SLOW FALLING DEATH (~2.75s) ───
     victim.alive = false;
-    const fallSide = sidePerp.x >= 0 ? 1 : -1;
-    const vStartPos = victim.root.position.clone();
-    const vBaseBodyRot = victim.getBaseRot(victim.bodyRoot);
+    const eleDur = victim.playAnim('death', { loop: false, speed: 0.62, fade: 0.12, clamp: true });
+    const collapseDur = Math.max(2.55, Math.min(3.1, eleDur));
     let dustStage1 = false;
     let dustStage2 = false;
 
-    await this.tween(2.85, (t) => {
+    await this.tween(collapseDur, (t) => {
       if (this.generation !== gen) return;
-      if (t < 0.22) {
-        // Phase 1: Stagger & knees tremble, trunk drops limp
-        const p = easeOutCubic(t / 0.22);
-        if (victim.mountPivot) {
-          victim.mountPivot.rotation.z = Math.sin(t * 50) * 0.06 * (1 - p);
-          victim.mountPivot.rotation.x = vBaseMount.x + 0.14 * p;
-        }
-        if (victim.trunkPivot) {
-          victim.trunkPivot.rotation.x = vBaseTrunk.x + 0.52 * p;
-        }
-      } else if (t < 0.46) {
-        // Phase 2: Front knees buckle heavily to the granite!
-        const p = easeInOutQuad((t - 0.22) / 0.24);
-        victim.root.position.y = vStartPos.y - 0.24 * p;
-        if (victim.mountPivot) {
-          victim.mountPivot.rotation.x = vBaseMount.x + 0.14 + 0.22 * p;
-        }
-        if (victim.mountLegs.length === 4) {
-          victim.mountLegs[0].rotation.x = 0.85 * p;
-          victim.mountLegs[1].rotation.x = 0.85 * p;
-        }
-        if (!dustStage1 && p > 0.72) {
-          dustStage1 = true;
-          this.fx.spawnDust(targetPos, true);
-          this.cam.addShake(0.28, 0.26);
-        }
-      } else if (t < 0.82) {
-        // Phase 3: Massive body slowly rolls & collapses onto its side!
-        const p = easeInOutQuad((t - 0.46) / 0.36);
-        const drop = p * p;
-        victim.root.position.y = vStartPos.y - 0.24 - 0.20 * drop;
-        victim.root.rotation.z = fallSide * 1.48 * drop;
-        if (victim.bodyRoot) {
-          victim.bodyRoot.rotation.z = vBaseBodyRot.z - fallSide * 0.65 * drop;
-        }
-        if (victim.trunkPivot) {
-          victim.trunkPivot.rotation.x = vBaseTrunk.x + 0.52 + 0.35 * p;
-        }
-        if (!dustStage2 && p > 0.78) {
-          dustStage2 = true;
-          this.fx.spawnDust(targetPos, true);
-          this.fx.spawnShockwave(targetPos, true, false);
-          this.audio.playImpact(true);
-          this.cam.addShake(0.55, 0.42);
-        }
-      } else {
-        // Phase 4: Solemn stillness then slow fade-sink into granite
-        const p = easeInOutQuad((t - 0.82) / 0.18);
-        victim.root.position.y = vStartPos.y - 0.44 - 0.65 * p;
-        victim.root.scale.setScalar(1 - 0.96 * p);
+      if (!dustStage1 && t > 0.38) {
+        dustStage1 = true;
+        this.fx.spawnDust(targetPos, true);
+        this.cam.addShake(0.28, 0.28);
+      }
+      if (!dustStage2 && t > 0.72) {
+        dustStage2 = true;
+        this.fx.spawnDust(targetPos, true);
+        this.fx.spawnShockwave(targetPos, true, false);
+        this.audio.play('elephant_fall', 0.9, 0.04);
+        this.cam.addShake(0.55, 0.42);
       }
     });
-
     if (this.generation !== gen) return;
+    victim.markDeadFrozen();
+    await this.wait(0.85);
+    if (this.generation !== gen) return;
+
+    const endY = victim.root.position.y;
+    await this.tween(0.55, (t) => {
+      victim.root.position.y = endY - easeInOutQuad(t) * 1.45;
+    });
     victim.root.visible = false;
     victim.clearEmbedded();
 
-    // Restore attacker's sword & step smoothly onto conquered square!
     attacker.setTemporarySpear(false, null);
     const curAttPos = attacker.root.position.clone();
+    attacker.playAnim('walk', { loop: true, speed: 1.35, fade: 0.1 });
     await this.tween(0.42, (t) => {
       if (this.generation !== gen) return;
       attacker.root.position.lerpVectors(curAttPos, targetPos, easeInOutQuad(t));
-      this.applyWalkStride(attacker, t * Math.PI * 2, Math.sin(t * Math.PI));
     });
     if (this.generation === gen) {
       attacker.root.position.copy(targetPos);
@@ -610,13 +489,12 @@ export class CombatDirector {
   ): Promise<void> {
     const gen = this.generation;
 
-    // ─── SPECIAL ELEPHANT TAKEDOWN (ANY piece kills Elephant with 2 spears + slow collapse) ───
     if (victim.type === 'b') {
-      await this.playElephantTakedown(attacker, victim, targetPos, cinematic);
+      await this.playElephantTakedown(attacker, victim, targetPos, cinematic, allPieces);
       if (this.generation !== gen) return;
-      // Silent ally shock & celebration!
       this.triggerAlliesShock(allPieces, victim.color, targetPos);
       this.triggerAlliesCelebrate(allPieces, attacker.color, attacker.square);
+      await this.wait(0.65);
       if (cinematic) this.cam.restoreAfterAction();
       return;
     }
@@ -631,7 +509,14 @@ export class CombatDirector {
 
     attacker.busy = true;
     victim.busy = true;
-    if (cinematic) this.cam.focusDuel(startPos, targetPos, false);
+
+    // ─── FRAME CLEAR UNOBSTRUCTED SHOT FIRST, THEN FIGHT! ───
+    if (cinematic) {
+      const blockers = allPieces.filter((p) => p.alive).map((p) => p.root.position);
+      this.cam.focusDuel(startPos, targetPos, victim.type === 'r' || attacker.type === 'b' || attacker.type === 'r', blockers);
+      await this.waitForCameraFrame(0.55);
+      if (this.generation !== gen) return;
+    }
 
     this.audio.playCharge(attacker.type);
 
@@ -646,63 +531,49 @@ export class CombatDirector {
       let struck = false;
       let guardBreak = false;
 
-      // Quick crouch gather & couch lance
-      await this.tween(0.18, (t) => {
+      attacker.playAnim('run', { loop: true, speed: 1.5, fade: 0.08 });
+      await this.tween(0.20, (t) => {
         if (this.generation !== gen) return;
         const p = easeOutCubic(t);
         attacker.root.rotation.y = startYaw + dYaw * p;
         victim.root.rotation.y = vYaw + vdYaw * p;
-        if (attacker.mountPivot) attacker.mountPivot.rotation.x = 0.2 * p;
-        if (attacker.rightArm) attacker.rightArm.rotation.x = 0.8 * p;
       });
 
-      const leapPromise = this.tween(0.68, (t) => {
+      let deathTask: Promise<void> | null = null;
+      await this.tween(0.76, (t) => {
         if (this.generation !== gen) return;
         attacker.root.position.lerpVectors(startPos, targetPos, t);
         attacker.root.position.y = Math.sin(t * Math.PI) * peakY;
 
-        if (attacker.mountLegs.length === 4) {
-          const ext = Math.sin(t * Math.PI);
-          attacker.mountLegs[0].rotation.x = -0.82 * ext;
-          attacker.mountLegs[1].rotation.x = -0.68 * ext;
-          attacker.mountLegs[2].rotation.x = 0.72 * ext;
-          attacker.mountLegs[3].rotation.x = 0.62 * ext;
-        }
-        if (attacker.mountPivot) {
-          attacker.mountPivot.rotation.x = THREE.MathUtils.lerp(-0.28, 0.34, t);
-        }
-        if (attacker.rightArm) {
-          // Couch forward, then steeper downward mid-air impale (+1.18), then cushion on landing!
-          if (t < strikeU) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(0.80, 1.18, t / strikeU);
-          else attacker.rightArm.rotation.x = THREE.MathUtils.lerp(1.18, 0.38, (t - strikeU) / (1 - strikeU));
-        }
-
-        if (!guardBreak && t >= strikeU - 0.14) {
+        if (!guardBreak && t >= strikeU - 0.16) {
           guardBreak = true;
+          attacker.playAnim('attack', { loop: false, speed: 1.35, fade: 0.06, clamp: false });
           this.audio.playClash();
-          this.fx.spawnSparks(victim.getHitPoint(1.2), toTarget.clone().negate(), 12);
+          this.fx.spawnSparks(victim.getHitPoint(1.2), toTarget.clone().negate(), 14);
         }
         if (!struck && t >= strikeU) {
           struck = true;
           const hp = victim.getHitPoint(1.18);
           this.audio.playSpearImpact();
           this.audio.playImpact(true);
-          this.fx.spawnSlashArc(hp, faceYaw, new THREE.Vector3(0, 0.05, 0.15), true, -24);
+          this.fx.spawnSlashArc(hp, faceYaw, new THREE.Vector3(0, 0.05, 0.18), true, -24);
           this.fx.spawnBlood(hp, toTarget, true);
           this.fx.spawnShockwave(targetPos, true, true);
           this.cam.addShake(0.42, 0.32);
-          void this.defeatNormal(victim, attacker.root.position);
+          this.triggerHitStop(0.075);
+          deathTask = this.defeatRealSkeletal(victim, attacker.root.position);
         }
       });
 
-      await leapPromise;
       if (this.generation !== gen) return;
       this.fx.spawnDust(targetPos, true);
       attacker.root.position.copy(targetPos);
       attacker.resetPoseImmediate();
+      if (deathTask) await deathTask;
     } else {
-      // ─── INFANTRY / ELEPHANT / CHARIOT / QUEEN / KING: Live 2-strike melee duel ───
-      const stopPos = targetPos.clone().addScaledVector(toTarget, -1.65);
+      // ─── INFANTRY / ELEPHANT / CHARIOT / QUEEN / KING: Live 2-strike skeletal melee duel ───
+      const stopGap = attacker.type === 'b' ? 2.15 : attacker.type === 'r' ? 2.25 : 1.55;
+      const stopPos = targetPos.clone().addScaledVector(toTarget, -stopGap);
       stopPos.y = 0;
       const moveDist = startPos.distanceTo(stopPos);
       const startYaw = attacker.root.rotation.y;
@@ -710,67 +581,73 @@ export class CombatDirector {
       const vYaw = victim.root.rotation.y;
       const vdYaw = shortestAngleDiff(vYaw, victimFace);
 
-      let phase = 0;
-      await this.tween(Math.max(0.18, Math.min(0.62, 0.16 + moveDist * 0.085)), (t, dt) => {
-        if (this.generation !== gen) return;
-        phase += dt * (attacker.type === 'b' ? 8.5 : 14);
-        attacker.root.position.lerpVectors(startPos, stopPos, easeInOutQuad(t));
-        attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.5));
-        victim.root.rotation.y = vYaw + vdYaw * easeOutCubic(Math.min(1, t * 2.5));
-        this.applyWalkStride(attacker, phase, Math.sin(t * Math.PI));
-      });
+      if (moveDist > 0.25) {
+        attacker.playAnim(attacker.type === 'r' ? 'run' : 'walk', { loop: true, speed: 1.4, fade: 0.1 });
+        await this.tween(Math.max(0.24, Math.min(0.66, 0.18 + moveDist * 0.085)), (t) => {
+          if (this.generation !== gen) return;
+          attacker.root.position.lerpVectors(startPos, stopPos, easeInOutQuad(t));
+          attacker.root.rotation.y = startYaw + dYaw * easeOutCubic(Math.min(1, t * 2.5));
+          victim.root.rotation.y = vYaw + vdYaw * easeOutCubic(Math.min(1, t * 2.5));
+        });
+      } else {
+        attacker.root.rotation.y = faceYaw;
+        victim.root.rotation.y = victimFace;
+      }
       if (this.generation !== gen) return;
 
-      // Overhead backswing (-1.72) -> shield clash (+0.48)
-      await this.tween(0.19, (t) => {
-        if (this.generation !== gen) return;
-        const p = easeOutCubic(t);
-        if (attacker.rightArm) attacker.rightArm.rotation.x = -1.72 * p;
-        if (victim.leftArm) victim.leftArm.rotation.x = -0.95 * p;
-      });
-      await this.tween(0.13, (t) => {
-        if (this.generation !== gen) return;
-        if (attacker.rightArm) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(-1.72, 0.48, easeOutCubic(t));
-      });
+      // Strike #1: Real skeletal attack -> shield block clash + sparks + hit-stop!
+      attacker.playAnim('attack', { loop: false, speed: 1.25, fade: 0.08, clamp: false });
+      await this.wait(0.38);
       if (this.generation !== gen) return;
 
       const clashPt = victim.getHitPoint(1.18).addScaledVector(toTarget, -0.35);
-      this.audio.playClash();
-      this.fx.spawnSparks(clashPt, toTarget.clone().negate(), 14);
+      this.audio.playShieldBlock();
+      this.fx.spawnSparks(clashPt, toTarget.clone().negate(), 16);
       this.fx.spawnSlashArc(attacker.root.position, faceYaw, new THREE.Vector3(0, 1.32, 0.9), false, 18);
-      this.cam.addShake(0.16, 0.16);
+      this.cam.addShake(0.18, 0.16);
+      this.triggerHitStop(0.06);
 
-      // Rebound (-1.55) -> LETHAL forward lunge (+0.88)
-      await this.tween(0.15, (t) => {
+      // Victim briefly recoils from blocked strike
+      await this.tween(0.18, (t) => {
         if (this.generation !== gen) return;
-        if (attacker.rightArm) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(0.48, -1.55, easeOutCubic(t));
+        const push = Math.sin(t * Math.PI) * 0.16;
+        victim.root.position.set(
+          targetPos.x + toTarget.x * push,
+          targetPos.y,
+          targetPos.z + toTarget.z * push
+        );
       });
-      const lungePos = stopPos.clone().addScaledVector(toTarget, 0.48);
-      await this.tween(0.14, (t) => {
+      if (this.generation !== gen) return;
+      victim.root.position.copy(targetPos);
+
+      // Strike #2: LETHAL forward lunge + real blood mist/streaks/organic splatter + hit-stop!
+      attacker.playAnim('attack2', { loop: false, speed: 1.3, fade: 0.07, clamp: false });
+      const lungePos = stopPos.clone().addScaledVector(toTarget, 0.45);
+      await this.tween(0.28, (t) => {
         if (this.generation !== gen) return;
         attacker.root.position.lerpVectors(stopPos, lungePos, easeOutCubic(t));
-        if (attacker.rightArm) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(-1.55, 0.88, easeOutCubic(t));
       });
       if (this.generation !== gen) return;
 
+      const heavy = attacker.type === 'b' || attacker.type === 'r' || attacker.type === 'k';
       const hitPt = victim.getHitPoint(1.15);
-      this.audio.playImpact(attacker.type === 'b' || attacker.type === 'r' || attacker.type === 'k');
+      this.audio.playImpact(heavy);
       this.fx.spawnSlashArc(attacker.root.position, faceYaw, new THREE.Vector3(0, 1.25, 0.95), true, -14);
-      this.fx.spawnBlood(hitPt, toTarget, attacker.type === 'b' || attacker.type === 'r');
-      this.fx.spawnShockwave(targetPos, attacker.type === 'b' || attacker.type === 'r', true);
-      this.cam.addShake(0.32, 0.25);
+      this.fx.spawnBlood(hitPt, toTarget, heavy);
+      this.fx.spawnShockwave(targetPos, heavy, true);
+      this.cam.addShake(heavy ? 0.38 : 0.28, 0.26);
+      this.triggerHitStop(0.075);
 
-      const deathTask = this.defeatNormal(victim, attacker.root.position);
-      await this.wait(0.28);
+      const deathTask = this.defeatRealSkeletal(victim, attacker.root.position);
+      await this.wait(0.32);
       if (this.generation !== gen) return;
 
-      // Fluid step onto conquered square
+      // Fluidly advance onto conquered square while victim collapses
       const stepFrom = attacker.root.position.clone();
-      await this.tween(0.34, (t) => {
+      attacker.playAnim(attacker.type === 'r' ? 'run' : 'walk', { loop: true, speed: 1.35, fade: 0.1 });
+      await this.tween(0.36, (t) => {
         if (this.generation !== gen) return;
         attacker.root.position.lerpVectors(stepFrom, targetPos, easeInOutQuad(t));
-        if (attacker.rightArm) attacker.rightArm.rotation.x = THREE.MathUtils.lerp(0.88, 0, easeOutCubic(t));
-        this.applyWalkStride(attacker, t * Math.PI * 2, Math.sin(t * Math.PI));
       });
       await deathTask;
       if (this.generation !== gen) return;
@@ -778,19 +655,18 @@ export class CombatDirector {
       attacker.resetPoseImmediate();
     }
 
-    // Trigger SILENT ally shock & victory celebration!
+    // Trigger SILENT ally shock & SILENT weapon-lift celebration!
     this.triggerAlliesShock(allPieces, victim.color, targetPos);
     this.triggerAlliesCelebrate(allPieces, attacker.color, attacker.square);
+    await this.wait(0.55);
     if (cinematic) this.cam.restoreAfterAction();
   }
 
   /**
    * CHECKMATE SEQUENCE:
-   * If defeated King still has >= 1 other living ally on the board:
-   *   ARROWS OUT OF NOWHERE volley from high off-screen on opponent's side!
-   *   Surviving allies freeze/recoil in SILENT shock; opposing army SILENTLY raises weapons in celebration!
-   * If King is alone (bare King):
-   *   Solemn royal collapse with crown tumbling away.
+   * If defeated King still has >= 1 living ally on the board:
+   *   11 fletched arrows rain from off-screen on opponent's side with real CC0 bow/volley/impact SFX!
+   *   Surviving allies silently recoil in shock; victorious army silently lifts weapons!
    */
   async playCheckmateSequence(
     king: PieceRig,
@@ -805,21 +681,20 @@ export class CombatDirector {
     this.audio.play('checkmate', 0.9, 0.02);
 
     if (livingAllies.length > 0) {
-      // Frame wide dramatic angle over doomed King & shocked allies
       this.cam.focusArrowVolley(kingPos, attackerColor);
-      // Allies silently flinch & raise shields in shock immediately!
-      this.triggerAlliesShock(allPieces, king.color, kingPos);
-
-      await this.wait(0.38);
+      await this.waitForCameraFrame(0.62);
       if (this.generation !== gen) return;
 
-      // Direction arrows originate from (high up off-screen on opponent's side!)
+      this.triggerAlliesShock(allPieces, king.color, kingPos);
+      this.audio.playBowRelease();
+      this.audio.playArrowVolley();
+
       const oppDirZ = attackerColor === 'w' ? 1 : -1;
       const totalArrows = 11;
       const arrowPromises: Array<Promise<void>> = [];
 
       for (let i = 0; i < totalArrows; i++) {
-        const launchDelay = i * 0.105;
+        const launchDelay = i * 0.11;
         arrowPromises.push(
           (async () => {
             await this.wait(launchDelay);
@@ -830,26 +705,20 @@ export class CombatDirector {
               11.5 + Math.random() * 2.5,
               kingPos.z + oppDirZ * (15.5 + Math.random() * 3.5)
             );
-            let target: THREE.Vector3;
             const hitsKing = i >= 3;
-            if (!hitsKing) {
-              // Warning arrows 1-3 slam into the granite right around the King's feet
-              const ang = (i / 3) * Math.PI * 2 + 0.5;
-              target = new THREE.Vector3(
-                kingPos.x + Math.cos(ang) * (0.95 + Math.random() * 0.3),
-                0.08,
-                kingPos.z + Math.sin(ang) * (0.95 + Math.random() * 0.3)
-              );
-            } else {
-              // Arrows 4-11 strike the King's chest, shoulders, shield & flank!
-              target = new THREE.Vector3(
-                kingPos.x + (Math.random() - 0.5) * 0.44,
-                0.92 + Math.random() * 0.65,
-                kingPos.z + (Math.random() - 0.5) * 0.34
-              );
-            }
+            const target = hitsKing
+              ? new THREE.Vector3(
+                  kingPos.x + (Math.random() - 0.5) * 0.42,
+                  0.92 + Math.random() * 0.65,
+                  kingPos.z + (Math.random() - 0.5) * 0.34
+                )
+              : new THREE.Vector3(
+                  kingPos.x + Math.cos((i / 3) * Math.PI * 2 + 0.5) * (0.95 + Math.random() * 0.3),
+                  0.08,
+                  kingPos.z + Math.sin((i / 3) * Math.PI * 2 + 0.5) * (0.95 + Math.random() * 0.3)
+                );
 
-            this.audio.playArrowWhistle();
+            if (i % 2 === 0) this.audio.playArrowWhistle();
             const arrow = await this.fx.flyArrow(origin, target, 0.34 + Math.random() * 0.08, 0.9);
             if (this.generation !== gen) {
               this.fx.releaseProjectile(arrow);
@@ -858,18 +727,15 @@ export class CombatDirector {
 
             if (hitsKing) {
               king.attachEmbedded(arrow, false);
-              this.audio.playArrowHit();
+              this.audio.playArrowHit(true);
               this.fx.spawnBlood(target, new THREE.Vector3(0, 0.2, -oppDirZ), i >= 8);
               this.fx.spawnSparks(target, new THREE.Vector3(0, 1, 0), 5);
               this.cam.addShake(i >= 8 ? 0.28 : 0.14, 0.18);
-              if (king.bodyRoot) {
-                king.bodyRoot.rotation.x = -0.18 - (i - 3) * 0.06;
-              }
             } else {
               this.fx.trackLooseObject(arrow);
               this.fx.spawnDust(target, false);
               this.fx.spawnSparks(target, new THREE.Vector3(0, 1, 0), 4);
-              this.audio.playArrowHit();
+              this.audio.playArrowHit(false);
             }
           })()
         );
@@ -877,31 +743,25 @@ export class CombatDirector {
 
       await Promise.all(arrowPromises);
       if (this.generation !== gen) return;
-      await this.wait(0.22);
+      await this.wait(0.24);
     } else {
-      this.cam.focusDuel(kingPos.clone().add(new THREE.Vector3(0, 0, attackerColor === 'w' ? 3 : -3)), kingPos, false);
-      await this.wait(0.45);
+      const blockers = allPieces.filter((p) => p.alive).map((p) => p.root.position);
+      this.cam.focusDuel(
+        kingPos.clone().add(new THREE.Vector3(0, 0, attackerColor === 'w' ? 3 : -3)),
+        kingPos,
+        false,
+        blockers
+      );
+      await this.waitForCameraFrame(0.55);
     }
 
-    // King falls solemnly under the volley; victorious army silently lifts weapons!
+    // Real skeletal royal collapse + SILENT victory weapon-lift!
     king.alive = false;
     this.triggerAlliesCelebrate(allPieces, attackerColor, '');
-    const kStart = king.root.rotation.clone();
-    const kPos = king.root.position.clone();
-    await this.tween(1.45, (t) => {
-      if (this.generation !== gen) return;
-      if (t < 0.38) {
-        const p = easeInOutQuad(t / 0.38);
-        king.root.position.y = kPos.y - 0.18 * p;
-        if (king.bodyRoot) king.bodyRoot.rotation.x = -0.6 * p;
-      } else {
-        const p = easeInOutQuad((t - 0.38) / 0.62);
-        king.root.position.y = kPos.y - 0.18 + 0.06 * Math.sin(p * Math.PI);
-        king.root.rotation.x = kStart.x - 1.48 * p;
-        king.root.rotation.z = kStart.z + 0.22 * p;
-      }
-    });
+    const dur = Math.max(1.3, king.playAnim('death', { loop: false, speed: 0.78, fade: 0.1, clamp: true }));
+    await this.wait(dur);
     if (this.generation !== gen) return;
+    king.markDeadFrozen();
     this.fx.spawnDust(kingPos, true);
     this.fx.spawnShockwave(kingPos, true, true);
     this.audio.playImpact(true);
