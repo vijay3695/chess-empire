@@ -705,7 +705,8 @@ export class PieceModelLibrary {
         rightHandSocket = dg.rightHandSocket;
         bodyAnchor = drv;
         drv.rotation.set(Math.PI * 0.5, 0, 0);
-        drv.position.set(0, -0.35, -2.05);
+        // Socket +Z = world +Y (up), +Y = world -Z (back toward howdah): seat mahout cleanly behind ears!
+        drv.position.set(0, 0.35, -0.95);
         riderSocket.add(drv);
         addMixer(drv, {
           idle: 'driver_idle',
