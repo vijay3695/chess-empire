@@ -1,0 +1,164 @@
+name: Playtest WebGL2 Shots (Temporary)
+
+on:
+  push:
+    branches:
+      - feat/real-assets-combat-overhaul
+
+permissions:
+  contents: write
+
+jobs:
+  playtest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build web app
+        working-directory: web
+        run: |
+          npm install --no-audit --no-fund
+          npx tsc --noEmit
+          npx vite build
+
+      - name: Install Playwright + Chromium
+        run: |
+          mkdir -p /tmp/pw
+          cd /tmp/pw && npm init -y >/dev/null 2>&1 && npm install playwright >/dev/null 2>&1
+          npx --prefix /tmp/pw playwright install chromium --with-deps >/dev/null 2>&1
+
+      - name: Run Chromium WebGL2 playtest and capture screenshots
+        run: |
+          node -e '
+            const { chromium } = require("/tmp/pw/node_modules/playwright");
+            const http = require("http");
+            const fs = require("fs");
+            const path = require("path");
+            const dist = path.resolve("web/dist");
+            const mime = { ".html": "text/html", ".js": "application/javascript", ".css": "text/css", ".glb": "model/gltf-binary", ".jpg": "image/jpeg", ".png": "image/png", ".ogg": "audio/ogg", ".wasm": "application/wasm", ".json": "application/json" };
+            const server = http.createServer((req, res) => {
+              const u = (req.url || "/").split("?")[0];
+              const fp = path.join(dist, u === "/" ? "index.html" : u);
+              if (fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+                res.writeHead(200, { "Content-Type": mime[path.extname(fp)] || "application/octet-stream" });
+                fs.createReadStream(fp).pipe(res);
+              } else { res.writeHead(404); res.end(); }
+            });
+            server.listen(0, "127.0.0.1", async () => {
+              const port = server.address().port;
+              const url = `http://127.0.0.1:${port}/`;
+              const errors = [];
+              const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+              const browser = await chromium.launch({
+                headless: true,
+                args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-sandbox"]
+              });
+              try {
+                const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+                const page = await ctx.newPage();
+                page.on("pageerror", (e) => errors.push("PAGEERROR: " + e.message));
+                page.on("console", (m) => { if (m.type() === "error") errors.push("CONSOLE: " + m.text()); });
+                await page.goto(url, { waitUntil: "commit" });
+                // Wait for all 0 A.D. GLBs + anims to finish loading
+                for (let i = 0; i < 60; i++) {
+                  const st = await page.evaluate(() => window.__pt?.status?.());
+                  if (st && st.pieces === 32) break;
+                  await wait(1000);
+                }
+                await wait(2500);
+                // Dismiss loading if still visible, check DOM
+                const st0 = await page.evaluate(() => ({
+                  pt: window.__pt?.status?.(),
+                  sheets: document.styleSheets.length,
+                  loadingText: document.body.innerText.slice(0, 200),
+                }));
+                await page.screenshot({ path: "shot_01_desktop.png" });
+
+                // Close-up Chola White army (chariot, knight, elephant, queen, king!)
+                await page.evaluate(() => window.__pt.setCam(-3.5, 4.0, 14.2, -1.2, 1.35, 6.2));
+                await wait(700);
+                await page.screenshot({ path: "shot_02_chola_closeup.png" });
+
+                // Close-up Chola War Elephant (c1 -> x=-3, z=7) & Chariot (a1 -> x=-7, z=7)
+                await page.evaluate(() => window.__pt.setCam(-8.5, 3.2, 11.4, -4.4, 1.45, 7.0));
+                await wait(700);
+                await page.screenshot({ path: "shot_03_chola_ele_chariot.png" });
+
+                // Close-up Chola King (e1 -> x=1, z=7), Queen (d1 -> x=-1, z=7), Knight (g1 -> x=5, z=7)
+                await page.evaluate(() => window.__pt.setCam(2.8, 3.0, 11.6, 0.5, 1.25, 7.0));
+                await wait(700);
+                await page.screenshot({ path: "shot_04_chola_royals.png" });
+
+                // Close-up Pandiyan Black army (Black chariot horses, knight, elephant, king, queen)
+                await page.evaluate(() => window.__pt.setCam(-8.2, 3.4, -11.4, -4.4, 1.45, -7.0));
+                await wait(700);
+                await page.screenshot({ path: "shot_05_pandiyan_ele_chariot.png" });
+
+                await page.evaluate(() => window.__pt.setCam(3.0, 3.0, -11.6, 0.5, 1.25, -7.0));
+                await wait(700);
+                await page.screenshot({ path: "shot_06_pandiyan_royals.png" });
+
+                // Play 1. e4 d5 2. exd5 in PvP mode and capture real live combat + organic blood splatter!
+                await page.evaluate(() => window.__pt.setPvp());
+                await page.evaluate(() => window.__pt.move("e2", "e4"));
+                for (let i = 0; i < 30; i++) {
+                  const st = await page.evaluate(() => window.__pt.status());
+                  if (!st.animating) break;
+                  await wait(250);
+                }
+                await page.evaluate(() => window.__pt.move("d7", "d5"));
+                for (let i = 0; i < 30; i++) {
+                  const st = await page.evaluate(() => window.__pt.status());
+                  if (!st.animating) break;
+                  await wait(250);
+                }
+                // Launch capture exd5 without awaiting so we catch mid-duel!
+                await page.evaluate(() => { window.__pt.move("e4", "d5"); });
+                await wait(1600);
+                await page.screenshot({ path: "shot_07_combat_mid.png" });
+                await wait(1200);
+                await page.screenshot({ path: "shot_08_combat_kill.png" });
+                for (let i = 0; i < 40; i++) {
+                  const st = await page.evaluate(() => window.__pt.status());
+                  if (!st.animating) break;
+                  await wait(250);
+                }
+                await page.evaluate(() => window.__pt.setCam(2.0, 5.2, 3.0, -1.0, 0.3, -1.0));
+                await wait(600);
+                await page.screenshot({ path: "shot_09_blood_closeup.png" });
+
+                // Mobile viewport screenshot
+                const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+                const mpage = await mctx.newPage();
+                await mpage.goto(url, { waitUntil: "commit" });
+                for (let i = 0; i < 60; i++) {
+                  const st = await mpage.evaluate(() => window.__pt?.status?.());
+                  if (st && st.pieces === 32) break;
+                  await wait(1000);
+                }
+                await wait(2000);
+                await mpage.screenshot({ path: "shot_10_mobile.png" });
+
+                fs.writeFileSync("report.json", JSON.stringify({ st0, errors }, null, 2));
+              } finally {
+                await browser.close();
+                server.close();
+              }
+            });
+          '
+
+      - name: Push screenshots to orphan tmp-playtest-shots branch
+        if: always()
+        run: |
+          ls -la shot_*.png report.json 2>/dev/null || true
+          git config user.name "playtest-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git checkout --orphan tmp-playtest-shots
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          git add -f shot_*.png report.json
+          git commit -m "chore: temporary playtest screenshots" || true
+          git push --force origin tmp-playtest-shots

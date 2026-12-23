@@ -33,18 +33,27 @@ jobs:
       - name: Production Vite build
         run: npx vite build
 
-      - name: Verify dist output and all 6 HQ GLBs
+      - name: Verify dist output and real 0 A.D. + CC0 assets
         run: |
           test -f dist/index.html
           ls -lh dist/assets/*.css
           grep -q '\.css' dist/index.html
-          for m in pawn knight bishop rook queen king; do
-            test -s "dist/assets/models/${m}.glb"
+          test -s dist/assets/CREDITS.md
+          test -s dist/assets/zeroad/license_cc-by-sa-3.0.txt
+          for m in elephant_asian_armored_02 maur_hero_howdah horse_marwari maur_chariot_a m_tunic_long m_armor_tunic_long f_dress; do
+            test -s "dist/assets/zeroad/models/${m}.glb"
           done
-          test -s dist/assets/audio/sfx_sword_clash.wav
+          for a in elephant_death elephant_attack horse_gallop horse_death chariot_move biped_attack_spear biped_death_a biped_promotion; do
+            test -s "dist/assets/zeroad/anims/${a}.glb"
+          done
+          test -s dist/assets/zeroad/textures/elephant_hero_w.jpg
+          test -s dist/assets/zeroad/textures/elephant_hero_b.jpg
+          test -s dist/assets/zeroad/textures/horse_white.jpg
+          test -s dist/assets/zeroad/textures/horse_black.jpg
+          test -s dist/assets/audio/sfx/sword/sword-hit-qubodup.ogg
+          test -s dist/assets/audio/sfx/flesh/deep-cut-slash-gash.ogg
           test -s dist/assets/audio/royal_battle_theme.ogg
           test -s dist/assets/textures/banner_white_tiger.jpg
           test -s dist/assets/textures/banner_pandiyan_fish.jpg
           echo "=== dist sizes ==="
-          du -sh dist dist/assets dist/assets/models dist/assets/audio dist/assets/textures
-          ls -lh dist/assets/models
+          du -sh dist dist/assets dist/assets/zeroad dist/assets/audio dist/assets/textures
