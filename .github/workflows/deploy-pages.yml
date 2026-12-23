@@ -1,4 +1,4 @@
-name: Deploy Godot Web to GitHub Pages
+name: Deploy Three.js Web to GitHub Pages
 
 on:
   push:
@@ -17,30 +17,28 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Godot
-        uses: chickensoft-games/setup-godot@v2.5.0
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
-          version: 4.5.2
-          use-dotnet: false
-          include-templates: true
-          cache: false
+          node-version: 22
 
-      - name: Import project
-        run: godot --headless --path . --import
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
 
-      - name: Export Web build
-        run: |
-          mkdir -p build/web
-          godot --headless --path . --export-release "Web" build/web/index.html
+      - name: Typecheck & build web app
+        run: npm run build
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
-          path: build/web
+          path: web/dist
 
   deploy:
     needs: build

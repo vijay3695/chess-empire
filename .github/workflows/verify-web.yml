@@ -1,0 +1,48 @@
+name: Verify Three.js Web Build
+
+on:
+  pull_request:
+    paths:
+      - 'web/**'
+      - 'tools/build_models_hq.py'
+      - '.github/workflows/verify-web.yml'
+      - '.github/workflows/deploy-pages.yml'
+  workflow_dispatch:
+
+jobs:
+  verify-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Production Vite build
+        run: npx vite build
+
+      - name: Verify dist output and all 6 HQ GLBs
+        run: |
+          test -f dist/index.html
+          for m in pawn knight bishop rook queen king; do
+            test -s "dist/assets/models/${m}.glb"
+          done
+          test -s dist/assets/audio/sfx_sword_clash.wav
+          test -s dist/assets/audio/royal_battle_theme.ogg
+          test -s dist/assets/textures/banner_white_tiger.jpg
+          test -s dist/assets/textures/banner_black_tiger.jpg
+          echo "=== dist sizes ==="
+          du -sh dist dist/assets dist/assets/models dist/assets/audio dist/assets/textures
+          ls -lh dist/assets/models

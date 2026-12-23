@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>Granite Empire Chess — 3D Royal Battlefield</title>
+    <meta name="description" content="Play Granite Empire Chess in 3D with sculpted warriors, warhorses, war elephants, chariots, cinematic combat, checkmate arrow volleys, and zero-lag Web Worker AI." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="Granite Empire 3D Chessboard"></canvas>
+
+      <!-- Minimal Top Bar -->
+      <header id="hud-top" class="hud-bar">
+        <div class="brand-cluster">
+          <h1 class="brand-title">Granite Empire</h1>
+          <div id="turn-indicator" class="turn-status" aria-live="polite">
+            <span id="turn-swatch" class="swatch swatch-w"></span>
+            <span id="turn-text">White to move</span>
+          </div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-cam" class="hud-btn" type="button" title="Cycle Camera">Camera</button>
+          <button id="btn-undo" class="hud-btn" type="button" title="Undo Move">Undo</button>
+          <button id="btn-menu" class="hud-btn" type="button" title="Game Menu">Menu</button>
+        </div>
+      </header>
+
+      <!-- Compact Check / Event Banner -->
+      <div id="banner-alert" class="event-banner hidden" role="status" aria-live="assertive"></div>
+
+      <!-- Bottom Status Dock -->
+      <footer id="hud-bottom" class="hud-dock">
+        <div class="captured-row">
+          <span class="captured-label">Captured</span>
+          <span id="captured-w" class="captured-list" aria-label="White captured pieces"></span>
+          <span class="dock-sep">•</span>
+          <span id="captured-b" class="captured-list" aria-label="Black captured pieces"></span>
+        </div>
+        <div class="dock-right">
+          <span id="move-ticker" class="move-ticker">Ready</span>
+          <button id="btn-mute" class="hud-btn hud-btn-sm" type="button">Sound: On</button>
+        </div>
+      </footer>
+
+      <!-- Start / Settings Menu Modal -->
+      <section id="modal-menu" class="modal-backdrop">
+        <div class="modal-panel">
+          <h2 class="modal-title">Granite Empire Chess</h2>
+          <p class="modal-subtitle">3D royal warfare on crisp marble &amp; obsidian. Zero-freeze AI runs in a background Web Worker.</p>
+
+          <div class="field-grid">
+            <label class="field">
+              <span>Mode</span>
+              <select id="opt-mode">
+                <option value="ai" selected>Play vs AI</option>
+                <option value="local">Local 2-Player</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Your Side</span>
+              <select id="opt-color">
+                <option value="w" selected>White</option>
+                <option value="b">Black</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>AI Strength</span>
+              <select id="opt-difficulty">
+                <option value="0">Beginner</option>
+                <option value="1" selected>Intermediate</option>
+                <option value="2">Advanced</option>
+                <option value="3">Expert</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Graphics</span>
+              <select id="opt-quality">
+                <option value="0">Fast</option>
+                <option value="1" selected>Balanced</option>
+                <option value="2">High</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <label class="check-label">
+              <input id="opt-cinematic" type="checkbox" checked />
+              <span>Cinematic Combat &amp; Camera</span>
+            </label>
+            <label class="check-label">
+              <input id="opt-music" type="checkbox" checked />
+              <span>Battle Music</span>
+            </label>
+          </div>
+
+          <div class="volume-row">
+            <label class="range-field">
+              <span>Master Volume</span>
+              <input id="opt-volume" type="range" min="0" max="100" value="80" />
+            </label>
+          </div>
+
+          <div class="modal-actions">
+            <button id="btn-resume" class="btn-secondary hidden" type="button">Resume</button>
+            <button id="btn-resign" class="btn-danger hidden" type="button">Resign</button>
+            <button id="btn-start" class="btn-primary" type="button">New Battle</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Promotion Modal -->
+      <section id="modal-promo" class="modal-backdrop hidden">
+        <div class="modal-panel modal-sm">
+          <h2 class="modal-title">Promote Pawn</h2>
+          <p class="modal-subtitle">Choose your champion:</p>
+          <div class="promo-grid">
+            <button class="promo-btn" data-promo="q" type="button">♕ Queen</button>
+            <button class="promo-btn" data-promo="r" type="button">♖ Chariot</button>
+            <button class="promo-btn" data-promo="b" type="button">♗ Elephant</button>
+            <button class="promo-btn" data-promo="n" type="button">♘ Knight</button>
+          </div>
+          <div class="modal-actions">
+            <button id="btn-promo-cancel" class="btn-secondary" type="button">Cancel</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Game Over / Draw Modal -->
+      <section id="modal-gameover" class="modal-backdrop hidden">
+        <div class="modal-panel modal-sm">
+          <h2 id="gameover-title" class="modal-title">Checkmate</h2>
+          <p id="gameover-desc" class="modal-subtitle">Victory on the granite battlefield.</p>
+          <div class="modal-actions">
+            <button id="btn-gameover-undo" class="btn-secondary" type="button">Undo</button>
+            <button id="btn-gameover-replay" class="btn-secondary" type="button">Replay</button>
+            <button id="btn-gameover-again" class="btn-primary" type="button">Play Again</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Replay Controls -->
+      <div id="replay-bar" class="replay-bar hidden">
+        <span id="replay-label">Replay 0/0</span>
+        <button id="btn-replay-pause" class="hud-btn hud-btn-sm" type="button">Pause</button>
+        <button id="btn-replay-exit" class="hud-btn hud-btn-sm" type="button">Exit</button>
+      </div>
+
+      <!-- Loading Curtain -->
+      <div id="loading-overlay" class="loading-overlay">
+        <div class="loading-box">
+          <div class="loading-title">Granite Empire Chess</div>
+          <div id="loading-status" class="loading-status">Summoning armies…</div>
+          <div class="loading-bar"><div id="loading-fill" class="loading-fill"></div></div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

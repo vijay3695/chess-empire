@@ -1,0 +1,398 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import type { GraphicsQuality } from './types';
+
+export const SQUARE_SIZE = 2.0;
+const HALF_OFFSET = -7.0; // files a..h -> -7,-5,-3,-1,1,3,5,7
+
+export function squareToWorld(sq: string): THREE.Vector3 {
+  const file = sq.charCodeAt(0) - 97;
+  const rank = parseInt(sq[1], 10) - 1;
+  return new THREE.Vector3(HALF_OFFSET + file * SQUARE_SIZE, 0, -HALF_OFFSET - rank * SQUARE_SIZE);
+}
+
+export function worldToSquare(pos: THREE.Vector3): string | null {
+  const fx = Math.round((pos.x - HALF_OFFSET) / SQUARE_SIZE);
+  const rz = Math.round((-HALF_OFFSET - pos.z) / SQUARE_SIZE);
+  if (fx < 0 || fx > 7 || rz < 0 || rz > 7) return null;
+  return String.fromCharCode(97 + fx) + String(rz + 1);
+}
+
+function makeBoardTileTexture(baseVal: number, amp: number, seed: number): THREE.CanvasTexture {
+  const sz = 128;
+  const c = document.createElement('canvas');
+  c.width = sz;
+  c.height = sz;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(sz, sz);
+  let s = seed >>> 0;
+  const rnd = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.max(0, Math.min(255, Math.round((baseVal + (rnd() - 0.5) * amp) * 255)));
+    img.data[i] = v;
+    img.data[i + 1] = v;
+    img.data[i + 2] = Math.min(255, v + (baseVal < 0.2 ? 2 : 0));
+    img.data[i + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+export class TempleBoard {
+  readonly group = new THREE.Group();
+  readonly tileMeshes: THREE.Mesh[] = [];
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly fillLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly banners: THREE.Mesh[] = [];
+  private readonly flames: THREE.Mesh[] = [];
+  private readonly selectedRing: THREE.Mesh;
+  private readonly checkRing: THREE.Mesh;
+  private readonly lastFromTile: THREE.Mesh;
+  private readonly lastToTile: THREE.Mesh;
+  private readonly hoverTile: THREE.Mesh;
+  private readonly moveDots: THREE.Mesh[] = [];
+  private readonly capRings: THREE.Mesh[] = [];
+  private elapsed = 0;
+
+  constructor(
+    scene: THREE.Scene,
+    renderer: THREE.WebGLRenderer,
+    loader: THREE.TextureLoader
+  ) {
+    // Calm natural daylight sky background + subtle PMREM IBL reflections (no harsh glare!)
+    scene.background = new THREE.Color(0x9fb0c4);
+    scene.fog = new THREE.FogExp2(0x9caab9, 0.008);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.42;
+    pmrem.dispose();
+
+    // Balanced daylight 3-point rig (crisp neutral black pieces, never washed-out white!)
+    this.hemiLight = new THREE.HemisphereLight(0xcfe0f5, 0x6f6556, 0.48);
+    scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff5e6, 1.55);
+    this.sunLight.position.set(16, 26, 18);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.left = -13;
+    this.sunLight.shadow.camera.right = 13;
+    this.sunLight.shadow.camera.top = 13;
+    this.sunLight.shadow.camera.bottom = -13;
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 62;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.03;
+    scene.add(this.sunLight);
+
+    this.fillLight = new THREE.DirectionalLight(0xf0ece6, 0.34);
+    this.fillLight.position.set(-14, 12, -10);
+    scene.add(this.fillLight);
+
+    this.rimLight = new THREE.DirectionalLight(0xeef0f4, 0.38);
+    this.rimLight.position.set(-10, 10, -22);
+    scene.add(this.rimLight);
+
+    // Subtle stone texture for temple courtyard
+    const stoneTex = loader.load('./assets/textures/temple_stone.jpg');
+    stoneTex.wrapS = THREE.RepeatWrapping;
+    stoneTex.wrapT = THREE.RepeatWrapping;
+    stoneTex.repeat.set(12, 12);
+    stoneTex.colorSpace = THREE.SRGBColorSpace;
+
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: stoneTex,
+      color: 0x7c7263,
+      roughness: 0.9,
+      metalness: 0.02,
+      envMapIntensity: 0.25,
+    });
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(110, 0.6, 110), floorMat);
+    floor.position.y = -0.52;
+    floor.receiveShadow = true;
+    this.group.add(floor);
+
+    // Stepped board plinth & burnished gold bevel trim
+    const plinthMat = new THREE.MeshStandardMaterial({ color: 0x6f6454, roughness: 0.82, metalness: 0.05 });
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.44, 17.8), plinthMat);
+    plinth.position.y = -0.26;
+    plinth.receiveShadow = true;
+    plinth.castShadow = true;
+    this.group.add(plinth);
+
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xbd9342, roughness: 0.32, metalness: 0.72 });
+    const trimDefs: Array<[number, number, number, number, number]> = [
+      [16.36, 0.12, 0.18, 0, -8.12],
+      [16.36, 0.12, 0.18, 0, 8.12],
+      [0.18, 0.12, 16.36, -8.12, 0],
+      [0.18, 0.12, 16.36, 8.12, 0],
+    ];
+    for (const [w, h, d, x, z] of trimDefs) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), goldMat);
+      bar.position.set(x, -0.02, z);
+      bar.receiveShadow = true;
+      this.group.add(bar);
+    }
+
+    // TRUE crisp marble-white vs neutral obsidian-black tiles (no blinding glare, zero blue tint!)
+    const lightMat = new THREE.MeshStandardMaterial({
+      map: makeBoardTileTexture(0.84, 0.07, 11),
+      color: 0xd0cbc2,
+      roughness: 0.56,
+      metalness: 0.04,
+      envMapIntensity: 0.3,
+    });
+    const darkMat = new THREE.MeshStandardMaterial({
+      map: makeBoardTileTexture(0.84, 0.12, 22),
+      color: 0x161618,
+      roughness: 0.46,
+      metalness: 0.08,
+      envMapIntensity: 0.45,
+    });
+    const tileGeo = new THREE.BoxGeometry(SQUARE_SIZE - 0.04, 0.12, SQUARE_SIZE - 0.04);
+
+    for (let r = 0; r < 8; r++) {
+      for (let f = 0; f < 8; f++) {
+        const sq = String.fromCharCode(97 + f) + String(r + 1);
+        const isLight = (r + f) % 2 === 1;
+        const tile = new THREE.Mesh(tileGeo, isLight ? lightMat : darkMat);
+        const wp = squareToWorld(sq);
+        tile.position.set(wp.x, -0.06, wp.z);
+        tile.receiveShadow = true;
+        tile.userData.square = sq;
+        this.tileMeshes.push(tile);
+        this.group.add(tile);
+      }
+    }
+
+    // Surround temple colonnade, corner braziers & banners
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x867a68, roughness: 0.82, metalness: 0.04 });
+    for (const sideX of [-13.5, 13.5]) {
+      for (let z = -12; z <= 12; z += 8) {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 1.5), pillarMat);
+        base.position.set(sideX, -0.1, z);
+        base.castShadow = true;
+        base.receiveShadow = true;
+        this.group.add(base);
+
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.54, 6.2, 12), pillarMat);
+        shaft.position.set(sideX, 3.2, z);
+        shaft.castShadow = true;
+        shaft.receiveShadow = true;
+        this.group.add(shaft);
+
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.45, 1.36), goldMat);
+        cap.position.set(sideX, 6.4, z);
+        this.group.add(cap);
+      }
+    }
+
+    // Corner fire braziers
+    const bowlMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2d, roughness: 0.65, metalness: 0.45 });
+    const flameMat = new THREE.MeshBasicMaterial({ color: 0xffa63d });
+    for (const [bx, bz] of [[-10.2, -10.2], [10.2, -10.2], [-10.2, 10.2], [10.2, 10.2]]) {
+      const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.44, 1.8, 10), pillarMat);
+      stand.position.set(bx, 0.6, bz);
+      stand.castShadow = true;
+      this.group.add(stand);
+
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.34, 0.38, 12), bowlMat);
+      bowl.position.set(bx, 1.68, bz);
+      this.group.add(bowl);
+
+      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.85, 8), flameMat);
+      flame.position.set(bx, 2.22, bz);
+      this.flames.push(flame);
+      this.group.add(flame);
+    }
+
+    // Courtyard tiger banners
+    const wBanMat = new THREE.MeshStandardMaterial({
+      map: loader.load('./assets/textures/banner_white_tiger.jpg'),
+      color: 0xc2bcb0,
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
+    const bBanMat = new THREE.MeshStandardMaterial({
+      map: loader.load('./assets/textures/banner_black_tiger.jpg'),
+      color: 0xcecac4,
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x624328, roughness: 0.72 });
+    const banDefs: Array<[number, number, boolean]> = [
+      [-11.8, 6.2, true],
+      [11.8, 6.2, true],
+      [-11.8, -6.2, false],
+      [11.8, -6.2, false],
+    ];
+    for (const [bx, bz, isW] of banDefs) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 6.8, 8), poleMat);
+      pole.position.set(bx, 3.1, bz);
+      this.group.add(pole);
+      const cloth = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 2.6, 1, 5), isW ? wBanMat : bBanMat);
+      cloth.position.set(bx, 4.9, bz + (isW ? -0.06 : 0.06));
+      cloth.rotation.y = Math.PI * 0.5;
+      this.banners.push(cloth);
+      this.group.add(cloth);
+    }
+
+    // Overlays: selected, check, last move, hover, legal move dots & capture rings
+    const flatGeo = new THREE.PlaneGeometry(SQUARE_SIZE - 0.1, SQUARE_SIZE - 0.1);
+    const makeOverlay = (color: number, opacity: number) => {
+      const m = new THREE.Mesh(
+        flatGeo,
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
+      );
+      m.rotation.x = -Math.PI * 0.5;
+      m.position.y = 0.015;
+      m.visible = false;
+      this.group.add(m);
+      return m;
+    };
+
+    this.lastFromTile = makeOverlay(0xe6ba52, 0.24);
+    this.lastToTile = makeOverlay(0xe6ba52, 0.34);
+    this.hoverTile = makeOverlay(0xffffff, 0.13);
+
+    this.selectedRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.76, 0.94, 32),
+      new THREE.MeshBasicMaterial({ color: 0xf4cf72, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    this.selectedRing.rotation.x = -Math.PI * 0.5;
+    this.selectedRing.position.y = 0.025;
+    this.selectedRing.visible = false;
+    this.group.add(this.selectedRing);
+
+    this.checkRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.72, 0.96, 32),
+      new THREE.MeshBasicMaterial({ color: 0xd9382d, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    this.checkRing.rotation.x = -Math.PI * 0.5;
+    this.checkRing.position.y = 0.028;
+    this.checkRing.visible = false;
+    this.group.add(this.checkRing);
+
+    const dotGeo = new THREE.CircleGeometry(0.24, 20);
+    const dotMat = new THREE.MeshBasicMaterial({ color: 0x2fd178, transparent: true, opacity: 0.78, depthWrite: false });
+    for (let i = 0; i < 32; i++) {
+      const d = new THREE.Mesh(dotGeo, dotMat);
+      d.rotation.x = -Math.PI * 0.5;
+      d.position.y = 0.03;
+      d.visible = false;
+      this.moveDots.push(d);
+      this.group.add(d);
+    }
+
+    const capGeo = new THREE.RingGeometry(0.68, 0.88, 28);
+    const capMat = new THREE.MeshBasicMaterial({ color: 0xe6453a, side: THREE.DoubleSide, transparent: true, opacity: 0.88, depthWrite: false });
+    for (let i = 0; i < 16; i++) {
+      const r = new THREE.Mesh(capGeo, capMat);
+      r.rotation.x = -Math.PI * 0.5;
+      r.position.y = 0.03;
+      r.visible = false;
+      this.capRings.push(r);
+      this.group.add(r);
+    }
+
+    scene.add(this.group);
+  }
+
+  setQuality(q: GraphicsQuality): void {
+    this.sunLight.castShadow = q >= 1;
+    const sz = q === 2 ? 2048 : 1024;
+    if (this.sunLight.shadow.mapSize.x !== sz) {
+      this.sunLight.shadow.mapSize.set(sz, sz);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.hemiLight.intensity = q === 0 ? 0.56 : 0.48;
+    this.fillLight.visible = q >= 1;
+    this.rimLight.intensity = q === 2 ? 0.44 : 0.36;
+  }
+
+  update(dt: number): void {
+    this.elapsed += dt;
+    for (let i = 0; i < this.flames.length; i++) {
+      const f = this.flames[i];
+      const s = 0.92 + Math.sin(this.elapsed * 9 + i * 1.7) * 0.14;
+      f.scale.set(1, s, 1);
+    }
+    for (let i = 0; i < this.banners.length; i++) {
+      this.banners[i].rotation.z = Math.sin(this.elapsed * 1.8 + i) * 0.04;
+    }
+    if (this.checkRing.visible) {
+      const p = 1 + Math.sin(this.elapsed * 7) * 0.06;
+      this.checkRing.scale.set(p, p, 1);
+    }
+  }
+
+  setHover(sq: string | null): void {
+    if (!sq) {
+      this.hoverTile.visible = false;
+      return;
+    }
+    const wp = squareToWorld(sq);
+    this.hoverTile.position.set(wp.x, 0.016, wp.z);
+    this.hoverTile.visible = true;
+  }
+
+  setLastMove(from: string | null, to: string | null): void {
+    if (from && to) {
+      const wf = squareToWorld(from);
+      const wt = squareToWorld(to);
+      this.lastFromTile.position.set(wf.x, 0.014, wf.z);
+      this.lastToTile.position.set(wt.x, 0.014, wt.z);
+      this.lastFromTile.visible = true;
+      this.lastToTile.visible = true;
+    } else {
+      this.lastFromTile.visible = false;
+      this.lastToTile.visible = false;
+    }
+  }
+
+  setCheck(sq: string | null): void {
+    if (!sq) {
+      this.checkRing.visible = false;
+      return;
+    }
+    const wp = squareToWorld(sq);
+    this.checkRing.position.set(wp.x, 0.028, wp.z);
+    this.checkRing.visible = true;
+  }
+
+  showSelection(selectedSq: string | null, legalTargets: Array<{ to: string; capture: boolean }>): void {
+    this.moveDots.forEach((d) => (d.visible = false));
+    this.capRings.forEach((r) => (r.visible = false));
+    if (!selectedSq) {
+      this.selectedRing.visible = false;
+      return;
+    }
+    const ws = squareToWorld(selectedSq);
+    this.selectedRing.position.set(ws.x, 0.025, ws.z);
+    this.selectedRing.visible = true;
+
+    let di = 0;
+    let ci = 0;
+    for (const t of legalTargets) {
+      const wp = squareToWorld(t.to);
+      if (t.capture && ci < this.capRings.length) {
+        this.capRings[ci].position.set(wp.x, 0.03, wp.z);
+        this.capRings[ci].visible = true;
+        ci++;
+      } else if (!t.capture && di < this.moveDots.length) {
+        this.moveDots[di].position.set(wp.x, 0.03, wp.z);
+        this.moveDots[di].visible = true;
+        di++;
+      }
+    }
+  }
+}
