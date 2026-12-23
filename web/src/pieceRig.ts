@@ -652,7 +652,9 @@ export class PieceModelLibrary {
           doubleSide: true,
         })
       );
-      ele.scale.setScalar(0.35);
+      // Towering war elephant centered so tusks/trunk clear the front pawn cleanly while dwarfing humans & horses!
+      ele.scale.setScalar(0.33);
+      ele.position.set(0, 0, -0.34);
       mountAnchor = ele;
       rootModel.add(ele);
       addMixer(ele, {

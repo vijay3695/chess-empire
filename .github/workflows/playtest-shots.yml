@@ -74,42 +74,14 @@ jobs:
                   if (st && st.pieces === 32) break;
                   await wait(1000);
                 }
-                await wait(1600);
-                await snap(page, "tune_01_desktop.png");
-
-                // Straight level height comparison line-up: Chariot | Knight | Elephant | Queen | King
+                await wait(1400);
                 await page.evaluate(() => window.__pt.setCam(-2.6, 2.2, 1.8, -2.6, 1.45, 7.0));
                 await wait(500);
-                await snap(page, "tune_02_heights_front.png");
-
-                // Pandiyan side height comparison line-up
+                await snap(page, "tune_r2_chola_ele.png");
                 await page.evaluate(() => window.__pt.setCam(2.6, 2.2, -1.8, 2.6, 1.45, -7.0));
                 await wait(500);
-                await snap(page, "tune_03_pandiyan_heights.png");
-
-                // Edge-file cinematic kill right near the left courtyard edge (a4 x b5!) to prove zero pillar occlusion
-                await page.evaluate(() => window.__pt.setPvp());
-                await page.evaluate(() => { window.__pt.move("a2", "a4"); });
-                for (let i = 0; i < 30; i++) { await wait(350); if (!(await page.evaluate(() => window.__pt.status())).animating) break; }
-                await page.evaluate(() => { window.__pt.move("b7", "b5"); });
-                for (let i = 0; i < 30; i++) { await wait(350); if (!(await page.evaluate(() => window.__pt.status())).animating) break; }
-                await page.evaluate(() => { window.__pt.move("a4", "b5"); });
-                await wait(850);
-                await snap(page, "tune_04_edge_combat_clear.png");
+                await snap(page, "tune_r2_pandiyan_ele.png");
                 await ctx.close();
-
-                const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-                const mpage = await mctx.newPage();
-                await mpage.goto(url, { waitUntil: "commit", timeout: 30000 });
-                for (let i = 0; i < 40; i++) {
-                  const st = await mpage.evaluate(() => window.__pt?.status?.());
-                  if (st && st.pieces === 32) break;
-                  await wait(1000);
-                }
-                await wait(1600);
-                await snap(mpage, "tune_05_mobile.png");
-                await mctx.close();
-
                 fs.writeFileSync("report.json", JSON.stringify({ errors, logs }, null, 2));
               } finally {
                 fs.writeFileSync("playtest.log", logs.join("\n"));
