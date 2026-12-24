@@ -90,9 +90,13 @@ export class CameraRig {
     }
   }
 
+  isFocusActive(): boolean {
+    return this.focusActive;
+  }
+
   /**
    * Score candidate camera spots around the duel midpoint and choose the clearest unobstructed angle
-   * so intervening pawns/elephants NEVER block the fight!
+   * well inside the widened temple colonnade so pillars/banners NEVER hide combat!
    */
   focusDuel(
     attackerPos: THREE.Vector3,
@@ -109,17 +113,17 @@ export class CameraRig {
     const perp = new THREE.Vector3(-dir.z, 0, dir.x);
 
     const aspect = this.camera.aspect || 1;
-    const portraitBoost = aspect < 1 ? 1.32 : 1.0;
-    const dist = (wide ? 10.6 : 7.6) * portraitBoost;
-    const height = (wide ? 6.4 : 4.7) * portraitBoost;
-    const targetPt = new THREE.Vector3(mid.x, wide ? 1.75 : 1.25, mid.z);
+    const portraitBoost = aspect < 1 ? 1.28 : 1.0;
+    const dist = (wide ? 9.8 : 7.0) * portraitBoost;
+    const height = (wide ? 6.4 : 4.6) * portraitBoost;
+    const targetPt = new THREE.Vector3(mid.x, wide ? 1.85 : 1.25, mid.z);
 
     // Evaluate 4 flanking angles and pick the one with zero/minimum intervening pieces
     const candidates: THREE.Vector3[] = [
-      mid.clone().addScaledVector(perp, dist).addScaledVector(dir, -1.6),
-      mid.clone().addScaledVector(perp, -dist).addScaledVector(dir, -1.6),
-      mid.clone().addScaledVector(perp, dist * 0.78).addScaledVector(dir, 2.2),
-      mid.clone().addScaledVector(perp, -dist * 0.78).addScaledVector(dir, 2.2),
+      mid.clone().addScaledVector(perp, dist).addScaledVector(dir, -1.3),
+      mid.clone().addScaledVector(perp, -dist).addScaledVector(dir, -1.3),
+      mid.clone().addScaledVector(perp, dist * 0.78).addScaledVector(dir, 1.9),
+      mid.clone().addScaledVector(perp, -dist * 0.78).addScaledVector(dir, 1.9),
     ];
 
     let bestPos = candidates[0];
@@ -127,18 +131,17 @@ export class CameraRig {
 
     for (const c of candidates) {
       c.y = height;
-      // Keep inside courtyard walls so pillars/gopurams don't clip lens
-      c.x = THREE.MathUtils.clamp(c.x, -16.5, 16.5);
-      c.z = THREE.MathUtils.clamp(c.z, -16.5, 16.5);
+      // Keep well inside the ±19.0 colonnade pillars and ±29.0 Gopurams!
+      c.x = THREE.MathUtils.clamp(c.x, -13.2, 13.2);
+      c.z = THREE.MathUtils.clamp(c.z, -13.8, 13.8);
       const ray = new THREE.Vector3().subVectors(targetPt, c);
       const rayLen = ray.length();
       if (rayLen < 0.1) continue;
       const rayDir = ray.divideScalar(rayLen);
 
-      let penalty = c.length() * 0.08;
-      // Slightly prefer side closer to current player side so orientation stays intuitive
+      let penalty = c.length() * 0.06;
       const playerZ = this.side === 'w' ? 1 : -1;
-      if (c.z * playerZ < 0) penalty += 1.4;
+      if (c.z * playerZ < 0) penalty += 1.2;
 
       for (const b of blockers) {
         if (b.distanceTo(attackerPos) < 0.4 || b.distanceTo(targetPos) < 0.4) continue;
@@ -174,12 +177,12 @@ export class CameraRig {
     this.focusActive = true;
     const sgn = attackerSide === 'w' ? -1 : 1;
     const aspect = this.camera.aspect || 1;
-    const scale = aspect < 1 ? 1.3 : 1.0;
+    const scale = aspect < 1 ? 1.25 : 1.0;
     this.goalTarget = new THREE.Vector3(kingPos.x, 1.35, kingPos.z);
     this.goalPos = new THREE.Vector3(
-      THREE.MathUtils.clamp(kingPos.x + (kingPos.x > 0 ? -7.2 : 7.2) * scale, -16, 16),
+      THREE.MathUtils.clamp(kingPos.x + (kingPos.x > 0 ? -7.0 : 7.0) * scale, -13.2, 13.2),
       6.4 * scale,
-      THREE.MathUtils.clamp(kingPos.z - sgn * 9.8 * scale, -16, 16)
+      THREE.MathUtils.clamp(kingPos.z - sgn * 9.5 * scale, -13.8, 13.8)
     );
   }
 
@@ -197,8 +200,8 @@ export class CameraRig {
 
   update(dt: number): void {
     if (this.goalPos && this.goalTarget) {
-      // Snappy lock-in during active combat so action is ALWAYS framed clearly!
-      const speed = this.focusActive ? 8.8 : 4.8;
+      // Snappy swift lock-in during active combat so action is framed cleanly with zero dead wait!
+      const speed = this.focusActive ? 11.2 : 5.2;
       const k = 1 - Math.exp(-dt * speed);
       this.camera.position.lerp(this.goalPos, k);
       this.controls.target.lerp(this.goalTarget, k);

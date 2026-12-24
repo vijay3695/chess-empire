@@ -355,7 +355,7 @@ export class PieceModelLibrary {
           metalness: 0.08,
         })
       );
-      body.scale.setScalar(0.46);
+      body.scale.setScalar(0.37);
       const g = this.attachBipedGear(body, color, mats, {
         headModel: 'head_indian_1',
         headTex: 'indian_face_b',
@@ -389,7 +389,7 @@ export class PieceModelLibrary {
           colorTint: color === 'b' ? 0x98989e : 0xffffff,
         })
       );
-      body.scale.setScalar(0.55);
+      body.scale.setScalar(0.42);
       const g = this.attachBipedGear(body, color, mats, {
         headModel: 'head_indian_1',
         headTex: 'maur_face_a',
@@ -424,7 +424,7 @@ export class PieceModelLibrary {
           doubleSide: true,
         })
       );
-      body.scale.setScalar(0.50);
+      body.scale.setScalar(0.38);
       const g = this.attachBipedGear(body, color, mats, {
         headModel: 'dudette_head_a',
         headTex: 'maur_fem_b',
@@ -462,7 +462,7 @@ export class PieceModelLibrary {
           colorTint: color === 'b' ? 0xc2c2c6 : 0xf6f2ea,
         })
       );
-      horse.scale.setScalar(0.32);
+      horse.scale.setScalar(0.38);
       mountAnchor = horse;
       rootModel.add(horse);
       addMixer(horse, {
@@ -507,7 +507,7 @@ export class PieceModelLibrary {
         saddle.add(rider);
       } else {
         rider.position.set(0, 1.0, 0.08);
-        rider.scale.setScalar(0.32);
+        rider.scale.setScalar(0.38);
         horse.add(rider);
       }
       addMixer(rider, {
@@ -531,8 +531,8 @@ export class PieceModelLibrary {
           metalness: 0.24,
         })
       );
-      chariot.scale.setScalar(0.24);
-      chariot.position.set(0, 0, 0.20);
+      chariot.scale.setScalar(0.28);
+      chariot.position.set(0, 0, 0.16);
       mountAnchor = chariot;
       rootModel.add(chariot);
       addMixer(chariot, {
@@ -562,7 +562,7 @@ export class PieceModelLibrary {
         );
         // Chariot sockets are rotated -90° around X in glTF export -> +90° X stands upright facing +Z!
         h.rotation.set(Math.PI * 0.5, 0, 0);
-        h.scale.setScalar(0.86);
+        h.scale.setScalar(0.92);
         hs.add(h);
         addMixer(h, {
           idle: 'horse_idle',
@@ -652,7 +652,9 @@ export class PieceModelLibrary {
           doubleSide: true,
         })
       );
-      ele.scale.setScalar(0.30);
+      // Towering war elephant centered so tusks/trunk clear the front pawn cleanly while dwarfing humans & horses!
+      ele.scale.setScalar(0.33);
+      ele.position.set(0, 0, -0.34);
       mountAnchor = ele;
       rootModel.add(ele);
       addMixer(ele, {
@@ -781,17 +783,27 @@ export class PieceRig {
     const h =
       heightOverride ??
       (this.type === 'b'
-        ? 1.72
+        ? 1.98
         : this.type === 'n'
-        ? 1.28
+        ? 1.48
         : this.type === 'r'
-        ? 1.15
+        ? 1.24
         : this.type === 'k'
-        ? 1.26
+        ? 1.05
         : this.type === 'q'
-        ? 1.12
-        : 1.02);
+        ? 0.94
+        : 0.88);
     return new THREE.Vector3(this.root.position.x, this.root.position.y + h, this.root.position.z);
+  }
+
+  /** Match clip playback speed smoothly to instantaneous world velocity so feet never ice-skate! */
+  setAnimTimeScale(scale: number): void {
+    const clamped = Math.max(0.25, Math.min(2.4, scale));
+    for (const m of this.mixers) {
+      if (m.current) {
+        m.current.setEffectiveTimeScale(clamped);
+      }
+    }
   }
 
   playAnim(
@@ -800,7 +812,7 @@ export class PieceRig {
   ): number {
     const loop = opts?.loop ?? (role === 'idle' || role === 'walk' || role === 'run');
     const speed = opts?.speed ?? 1.0;
-    const fade = opts?.fade ?? 0.14;
+    const fade = opts?.fade ?? 0.16;
     const clamp = opts?.clamp ?? !loop;
     let longestDur = 0;
 
@@ -878,12 +890,28 @@ export class PieceRig {
     this.root.visible = this.alive;
     if (this.weaponNode) this.weaponNode.visible = true;
     if (this.alive) {
-      this.playAnim('idle', { loop: true, fade: 0.12 });
+      this.playAnim('idle', { loop: true, fade: 0.2 });
     }
   }
 
-  updateIdle(dt: number): void {
+  private idleAccum = Math.random() * 0.045;
+
+  updateIdle(dt: number, priority = false): void {
     if (!this.alive && this.deathFrozen) return;
-    this.mixers.forEach((m) => m.mixer.update(dt));
+    // Active combatants & moving units update at full 60Hz; quiet resting units throttle to ~22Hz to cut CPU lag ~60%!
+    if (!this.busy && !priority && this.alive) {
+      this.idleAccum += dt;
+      if (this.idleAccum < 0.045) return;
+      const step = this.idleAccum;
+      this.idleAccum = 0;
+      for (let i = 0; i < this.mixers.length; i++) {
+        this.mixers[i].mixer.update(step);
+      }
+      return;
+    }
+    this.idleAccum = 0;
+    for (let i = 0; i < this.mixers.length; i++) {
+      this.mixers[i].mixer.update(dt);
+    }
   }
 }

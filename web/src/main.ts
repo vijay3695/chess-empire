@@ -756,14 +756,16 @@ class GraniteEmpireGame {
     this.lastTime = now;
 
     this.combat.update(dt);
-    const frozen = this.combat.isHitStopped();
-    this.fx.update(frozen ? dt * 0.25 : dt);
-    this.board.update(dt, this.camera.position.z);
+    this.fx.update(dt);
     this.camRig.update(dt);
-    if (!frozen) {
-      for (let i = 0; i < this.allRigs.length; i++) {
-        this.allRigs[i].updateIdle(dt);
-      }
+    this.board.update(
+      dt,
+      this.camera.position,
+      this.camRig.controls.target,
+      this.camRig.isFocusActive()
+    );
+    for (let i = 0; i < this.allRigs.length; i++) {
+      this.allRigs[i].updateIdle(dt);
     }
     this.renderer.render(this.scene, this.camera);
   };
