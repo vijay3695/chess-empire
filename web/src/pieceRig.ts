@@ -746,6 +746,18 @@ export class PieceRig {
   private readonly embedded: THREE.Object3D[] = [];
   private animPhase: number;
   private deathFrozen = false;
+  private reactionSeq = 0;
+
+  /** Cancel any ephemeral model-layer reaction (movement/combat always takes ownership). */
+  cancelReaction(): void {
+    this.reactionSeq++;
+    this.model.position.set(0, 0, 0);
+    this.model.rotation.set(0, 0, 0);
+  }
+
+  getReactionSeq(): number {
+    return this.reactionSeq;
+  }
 
   constructor(
     color: PieceColor,
@@ -879,19 +891,21 @@ export class PieceRig {
 
   markDeadFrozen(): void {
     this.deathFrozen = true;
+    this.busy = true;
   }
 
   resetPoseImmediate(): void {
+    // Dead rigs stay frozen as corpses — never reset their bones, scale, or visibility!
+    if (!this.alive) return;
     this.busy = false;
     this.deathFrozen = false;
+    this.cancelReaction();
     this.setTemporarySpear(false, null);
     this.root.rotation.set(0, this.facingYaw, 0);
     this.root.scale.set(1, 1, 1);
-    this.root.visible = this.alive;
+    this.root.visible = true;
     if (this.weaponNode) this.weaponNode.visible = true;
-    if (this.alive) {
-      this.playAnim('idle', { loop: true, fade: 0.2 });
-    }
+    this.playAnim('idle', { loop: true, fade: 0.2 });
   }
 
   private idleAccum = Math.random() * 0.045;

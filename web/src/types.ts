@@ -4,15 +4,19 @@ export type CameraPreset = 'tactical' | 'top' | 'cinematic' | 'free';
 export type GraphicsQuality = 0 | 1 | 2;
 export type AiDifficulty = 0 | 1 | 2 | 3;
 
-export interface GameConfig {
-  vsAi: boolean;
-  playerColor: PieceColor;
-  difficulty: AiDifficulty;
+export interface LiveConfig {
   cinematic: boolean;
   autoFlip: boolean;
   quality: GraphicsQuality;
   musicEnabled: boolean;
   masterVolume: number;
+}
+
+export interface GameConfig extends LiveConfig {
+  vsAi: boolean;
+  playerColor: PieceColor;
+  difficulty: AiDifficulty;
+  cameraPreset: CameraPreset;
 }
 
 export interface MoveRecord {
