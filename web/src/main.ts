@@ -6,6 +6,7 @@ import type {
   AiResponse,
   CameraPreset,
   GameConfig,
+  LiveConfig,
   MoveRecord,
   PieceColor,
   PieceType,
@@ -13,10 +14,12 @@ import type {
 import { AudioEngine } from './audio';
 import { squareToWorld, TempleBoard, worldToSquare } from './board';
 import { CameraRig } from './cameraRig';
-import { CombatDirector } from './combat';
+import { CombatDirector, type KnightRoute } from './combat';
+import { CorpseSystem } from './corpses';
 import { FxSystem } from './fx';
 import { PieceMaterials } from './materials';
 import { PieceModelLibrary, type PieceRig } from './pieceRig';
+import { hashSeed } from './seededRng';
 import { UiController } from './ui';
 
 function getEnPassantCaptureSquare(move: Move): string {
@@ -45,6 +48,7 @@ class GraniteEmpireGame {
   private readonly audio = new AudioEngine();
   private readonly camRig: CameraRig;
   private readonly fx: FxSystem;
+  private readonly corpses: CorpseSystem;
   private readonly combat: CombatDirector;
   private readonly ui: UiController;
 
@@ -73,6 +77,8 @@ class GraniteEmpireGame {
   private aiWorker: Worker | null = null;
   private aiReqId = 0;
   private aiThinking = false;
+  private aiTimeout: number | null = null;
+  private aiFallbackPending = -1;
 
   private replaying = false;
   private replayPaused = false;
@@ -105,17 +111,22 @@ class GraniteEmpireGame {
 
     this.camRig = new CameraRig(this.camera, this.canvas);
     this.fx = new FxSystem(this.scene);
+    this.corpses = new CorpseSystem(this.scene, this.fx, this.lib, this.materials);
     this.combat = new CombatDirector(this.fx, this.audio, this.camRig, (color) =>
       this.materials.getSharedSpearMaterials(color)
     );
 
     this.ui = new UiController({
       onStartNewGame: (cfg) => this.startNewGame(cfg),
-      onConfigLiveChange: (cfg) => this.applyLiveConfig(cfg),
-      onCameraSelect: (preset: CameraPreset) => this.camRig.applyPreset(preset, this.getCameraSide(), false),
+      onConfigLiveChange: (live) => this.applyLiveConfig(live),
+      onCameraSelect: (preset) => this.applyCameraPreset(preset, false),
       onResign: () => this.resignGame(),
       onUndo: () => this.undoMove(),
-      onCycleCamera: () => this.camRig.cyclePreset(),
+      onCycleCamera: () => {
+        const preset = this.camRig.cyclePreset();
+        this.config = { ...this.config, cameraPreset: preset };
+        return preset;
+      },
       onToggleMute: () => this.toggleMute(),
       onReplayStart: () => void this.startReplay(),
       onReplayTogglePause: () => {
@@ -129,15 +140,15 @@ class GraniteEmpireGame {
 
     // Safe Web Worker creation with main-thread fallback if a mobile WebView blocks module workers
     try {
-      this.aiWorker = new Worker(new URL('./workers/ai.worker.ts', import.meta.url), {
+      const worker = new Worker(new URL('./workers/ai.worker.ts', import.meta.url), {
         type: 'module',
       });
-      this.aiWorker.onmessage = (ev: MessageEvent<AiResponse>) => {
+      this.aiWorker = worker;
+      worker.onmessage = (ev: MessageEvent<AiResponse>) => {
         void this.handleAiResponse(ev.data);
       };
-      this.aiWorker.onerror = () => {
-        this.aiWorker = null;
-      };
+      worker.onerror = () => this.handleAiWorkerFailure();
+      worker.onmessageerror = () => this.handleAiWorkerFailure();
     } catch {
       this.aiWorker = null;
     }
@@ -173,7 +184,8 @@ class GraniteEmpireGame {
         this.audio.preload(),
       ]);
       this.rebuildBoardPieces();
-      this.camRig.applyPreset('tactical', this.getCameraSide(), true);
+      this.applyCameraPreset(this.config.cameraPreset, true);
+      this.ui.syncCameraLabel(this.camRig.getPreset());
       this.ui.setLoading(100, 'Ready!', true);
       this.syncHud();
       this.ui.showBanner('Battle ready — tap a piece to move', 'info', 2600);
@@ -204,11 +216,24 @@ class GraniteEmpireGame {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cap));
   }
 
-  private applyLiveConfig(cfg: GameConfig): void {
-    this.config = cfg;
+  /** Apply ONLY live-tunable fields; match-defining settings require New Battle. */
+  private applyLiveConfig(cfg: LiveConfig): void {
+    this.config = {
+      ...this.config,
+      quality: cfg.quality,
+      cinematic: cfg.cinematic,
+      autoFlip: cfg.autoFlip,
+      musicEnabled: cfg.musicEnabled,
+      masterVolume: cfg.masterVolume,
+    };
     this.board.setQuality(cfg.quality);
     this.applyPixelRatio();
     this.audio.setSettings(cfg.masterVolume, this.muted, cfg.musicEnabled);
+  }
+
+  private applyCameraPreset(preset: CameraPreset, immediate = false): void {
+    this.camRig.applyPreset(preset, this.getCameraSide(), immediate);
+    this.config = { ...this.config, cameraPreset: this.camRig.getPreset() };
   }
 
   private toggleMute(): boolean {
@@ -316,20 +341,32 @@ class GraniteEmpireGame {
     this.ui.setCaptured(capW, capB);
     this.ui.setTurn(this.chess.turn(), this.aiThinking);
     this.ui.setUndoEnabled(this.history.length > 0 && !this.replaying);
-    this.ui.setMenuActionsEnabled(!this.gameOver, this.history.length > 0);
+    this.ui.setMenuActionsEnabled(!this.gameOver || this.replaying, this.history.length > 0 && !this.replaying);
     const last = this.history[this.history.length - 1];
     this.ui.setTicker(last ? `${this.history.length}. ${last.san}` : 'Ready');
   }
 
+  private clearAiTimeout(): void {
+    if (this.aiTimeout !== null) {
+      window.clearTimeout(this.aiTimeout);
+      this.aiTimeout = null;
+    }
+  }
+
   private cancelPendingWork(): void {
     this.aiReqId++;
+    this.aiFallbackPending = -1;
+    this.clearAiTimeout();
     this.aiThinking = false;
     this.replayToken++;
     this.replaying = false;
     this.replayPaused = false;
+    this.replayBackup = null;
     this.ui.setReplayState(false, 0, 0);
     this.combat.cancelAll();
     this.fx.clearBattleFx();
+    this.corpses.clear();
+    this.camRig.restoreAfterAction();
     this.animating = false;
     this.setSelectedSquare(null, []);
   }
@@ -337,7 +374,19 @@ class GraniteEmpireGame {
   private startNewGame(cfg: GameConfig): void {
     this.audio.unlock();
     this.cancelPendingWork();
-    this.applyLiveConfig(cfg);
+    // New Battle commits the full match config (mode/color/difficulty/camera) + live settings
+    this.config = {
+      quality: cfg.quality,
+      cinematic: cfg.cinematic,
+      autoFlip: cfg.autoFlip,
+      musicEnabled: cfg.musicEnabled,
+      masterVolume: cfg.masterVolume,
+      vsAi: cfg.vsAi,
+      playerColor: cfg.playerColor,
+      difficulty: cfg.difficulty,
+      cameraPreset: cfg.cameraPreset,
+    };
+    this.applyLiveConfig(this.config);
     this.chess.reset();
     this.history = [];
     this.gameOver = false;
@@ -346,22 +395,100 @@ class GraniteEmpireGame {
     this.audio.play('click', 0.65, 0.03);
     this.audio.playBattleMusic();
     this.rebuildBoardPieces();
-    this.camRig.applyPreset(this.camRig.getPreset(), this.getCameraSide(), false);
+    this.applyCameraPreset(this.config.cameraPreset, false);
+    this.ui.syncCameraLabel(this.camRig.getPreset());
     this.syncHud();
 
-    if (cfg.vsAi && cfg.playerColor === 'b') {
+    if (this.config.vsAi && this.chess.turn() !== this.config.playerColor) {
       this.requestAiMove();
     }
   }
 
   private resignGame(): void {
-    if (this.gameOver) return;
+    if (this.gameOver && !this.replaying) return;
+    const backup = this.replayBackup;
+    const midReplay = this.replaying || backup !== null;
+    this.replayBackup = null;
     this.cancelPendingWork();
+    // Resigning mid-replay: recover the real pre-replay position first, then end that game.
+    if (midReplay && backup) {
+      this.restoreChessFromBackup(backup);
+    }
     this.gameOver = true;
     const loser = this.config.vsAi ? this.config.playerColor : this.chess.turn();
     const winner = loser === 'w' ? 'Pandiyan' : 'Chola';
+    this.audio.play('click', 0.65, 0.03);
+    this.ui.hideSettings();
+    this.ui.hideGameOver();
+    // Fresh rigs, reset weapons/poses, restored camera, no stale replay backup
+    this.rebuildBoardPieces();
+    this.applyCameraPreset(this.config.cameraPreset, false);
+    this.ui.syncCameraLabel(this.camRig.getPreset());
     this.ui.showGameOver('Resigned', `${winner} claims victory.`, this.history.length > 0, this.history.length > 0);
     this.syncHud();
+  }
+
+  /** Rebuild chess.js state + recorded history from a replay backup without touching rigs yet. */
+  private restoreChessFromBackup(backup: { moves: MoveRecord[]; gameOver: boolean }): void {
+    this.chess.reset();
+    this.history = [];
+    for (const m of backup.moves) {
+      try {
+        const mv = this.chess.move({ from: m.from, to: m.to, promotion: m.promotion });
+        this.history.push({
+          from: mv.from,
+          to: mv.to,
+          san: mv.san,
+          color: mv.color,
+          piece: mv.piece,
+          captured: mv.captured,
+          promotion: mv.promotion,
+          flags: mv.flags,
+        });
+      } catch {
+        break;
+      }
+    }
+    this.gameOver = backup.gameOver;
+  }
+
+  /** Restore the pre-replay board, HUD, camera and pending AI turn after leaving replay. */
+  private restoreReplayBackup(
+    backup: { moves: MoveRecord[]; gameOver: boolean },
+    resumeAi = true
+  ): void {
+    this.restoreChessFromBackup(backup);
+    this.ui.hideGameOver();
+    // Wipe any replay-only FX/blood/corpses so the restored board is pristine.
+    this.fx.clearBattleFx();
+    this.corpses.clear();
+    this.camRig.restoreAfterAction();
+    this.setSelectedSquare(null, []);
+    this.rebuildBoardPieces();
+    this.applyCameraPreset(this.config.cameraPreset, false);
+    this.ui.syncCameraLabel(this.camRig.getPreset());
+    this.syncHud();
+    if (resumeAi && !this.gameOver && this.config.vsAi && this.chess.turn() !== this.config.playerColor) {
+      this.requestAiMove();
+    }
+  }
+
+  /** Re-open the matching result modal when a finished game is restored after a replay. */
+  private showRestoredResult(): void {
+    if (this.chess.isCheckmate()) {
+      const winner = this.chess.turn() === 'w' ? 'Pandiyan Empire' : 'Chola Empire';
+      this.ui.showGameOver('Checkmate!', `${winner} claims the temple throne.`, true, true);
+    } else if (this.chess.isDraw()) {
+      let reason = 'Game drawn.';
+      if (this.chess.isStalemate()) reason = 'Stalemate — no legal moves remain.';
+      else if (this.chess.isThreefoldRepetition()) reason = 'Draw by threefold repetition.';
+      else if (this.chess.isInsufficientMaterial()) reason = 'Draw by insufficient material.';
+      this.ui.showGameOver('Draw', reason, true, true);
+    } else {
+      const loser = this.config.vsAi ? this.config.playerColor : this.chess.turn();
+      const winner = loser === 'w' ? 'Pandiyan' : 'Chola';
+      this.ui.showGameOver('Resigned', `${winner} claims victory.`, true, true);
+    }
   }
 
   /**
@@ -395,10 +522,19 @@ class GraniteEmpireGame {
   }
 
   private runFallbackAi(reqId: number): void {
+    if (reqId !== this.aiReqId || !this.aiThinking || this.gameOver || this.replaying) return;
+    if (this.aiFallbackPending === reqId) return;
+    this.aiFallbackPending = reqId;
     window.setTimeout(() => {
-      if (reqId !== this.aiReqId || this.gameOver || this.replaying) return;
+      if (this.aiFallbackPending === reqId) this.aiFallbackPending = -1;
+      if (reqId !== this.aiReqId || !this.aiThinking || this.gameOver || this.replaying) return;
       const moves = this.chess.moves({ verbose: true });
-      if (moves.length === 0) return;
+      if (moves.length === 0) {
+        this.clearAiTimeout();
+        this.aiThinking = false;
+        this.syncHud();
+        return;
+      }
       const caps = moves.filter((m) => m.captured);
       const pool = caps.length > 0 ? caps : moves;
       const pick = pool[Math.floor(Math.random() * pool.length)];
@@ -406,12 +542,35 @@ class GraniteEmpireGame {
     }, 280);
   }
 
+  private handleAiWorkerFailure(): void {
+    this.clearAiTimeout();
+    if (this.aiWorker) {
+      try {
+        this.aiWorker.terminate();
+      } catch {
+        // Ignore termination errors during recovery
+      }
+      this.aiWorker = null;
+    }
+    if (!this.aiThinking || this.gameOver || this.replaying) return;
+    this.runFallbackAi(this.aiReqId);
+  }
+
   private requestAiMove(): void {
     if (!this.config.vsAi || this.gameOver || this.replaying) return;
     if (this.chess.turn() === this.config.playerColor) return;
     const reqId = ++this.aiReqId;
+    this.aiFallbackPending = -1;
+    this.clearAiTimeout();
     this.aiThinking = true;
     this.syncHud();
+
+    // Safety timeout: a wedged/empty worker response must never freeze the turn.
+    this.aiTimeout = window.setTimeout(() => {
+      if (reqId !== this.aiReqId || !this.aiThinking) return;
+      this.aiTimeout = null;
+      this.handleAiWorkerFailure();
+    }, 6000);
 
     if (this.aiWorker) {
       const req: AiRequest = {
@@ -419,18 +578,48 @@ class GraniteEmpireGame {
         fen: this.chess.fen(),
         difficulty: this.config.difficulty,
       };
-      this.aiWorker.postMessage(req);
+      try {
+        this.aiWorker.postMessage(req);
+      } catch {
+        this.handleAiWorkerFailure();
+      }
     } else {
       this.runFallbackAi(reqId);
     }
   }
 
-  private async handleAiResponse(res: AiResponse): Promise<void> {
-    if (res.id !== this.aiReqId || this.gameOver || this.replaying || !res.from || !res.to) {
+  private async handleAiResponse(res: AiResponse | null | undefined): Promise<void> {
+    if (!res || typeof res !== 'object') return;
+    if (res.id !== this.aiReqId || !this.aiThinking || this.gameOver || this.replaying) return;
+    this.clearAiTimeout();
+
+    const from = typeof res.from === 'string' ? res.from : '';
+    const to = typeof res.to === 'string' ? res.to : '';
+    let legalMoves: Move[] = [];
+    try {
+      legalMoves = from ? this.chess.moves({ square: from as Square, verbose: true }) : [];
+    } catch {
+      legalMoves = [];
+    }
+    const matches = legalMoves.filter((m) => m.to === to);
+    if (matches.length === 0) {
+      // Empty / malformed / illegal AI reply: keep thinking state and recover via built-in fallback.
+      this.runFallbackAi(this.aiReqId);
       return;
     }
+
+    let promotion: PieceType | undefined;
+    if (matches.some((m) => Boolean(m.promotion))) {
+      const wanted = typeof res.promotion === 'string' ? res.promotion : '';
+      const validPromos = matches
+        .map((m) => m.promotion)
+        .filter((p): p is PieceType => p === 'q' || p === 'r' || p === 'b' || p === 'n');
+      promotion = validPromos.includes(wanted as PieceType) ? (wanted as PieceType) : 'q';
+    }
+
     this.aiThinking = false;
-    await this.executeMove(res.from, res.to, res.promotion ?? 'q', false);
+    this.aiFallbackPending = -1;
+    await this.executeMove(from, to, promotion, false);
   }
 
   private pickSquare(clientX: number, clientY: number): string | null {
@@ -532,6 +721,54 @@ class GraniteEmpireGame {
     }
   };
 
+  /**
+   * Pick the clearer of the two L-corners for a knight march using living board pieces.
+   * Clear path => walk/gallop around the corner; only a blocked intermediate forces a leap.
+   */
+  private computeKnightRoute(
+    fromSq: string,
+    toSq: string,
+    attacker: PieceRig,
+    victim?: PieceRig
+  ): KnightRoute {
+    const from = squareToWorld(fromSq);
+    const to = squareToWorld(toSq);
+    const candidates = [
+      new THREE.Vector3(to.x, 0, from.z),
+      new THREE.Vector3(from.x, 0, to.z),
+    ];
+    const blockers = this.allRigs
+      .filter((r) => r.alive && r !== attacker && r !== victim && r.root.parent === this.pieceGroup)
+      .map((r) => r.root.position);
+
+    const distToSeg = (p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number => {
+      const abx = b.x - a.x;
+      const abz = b.z - a.z;
+      const apx = p.x - a.x;
+      const apz = p.z - a.z;
+      const len2 = abx * abx + abz * abz;
+      const t = len2 > 1e-6 ? THREE.MathUtils.clamp((apx * abx + apz * abz) / len2, 0, 1) : 0;
+      const dx = a.x + abx * t - p.x;
+      const dz = a.z + abz * t - p.z;
+      return Math.hypot(dx, dz);
+    };
+
+    let bestCorner = candidates[0];
+    let bestScore = Infinity;
+    for (const corner of candidates) {
+      let score = 0;
+      for (const b of blockers) {
+        const d = Math.min(distToSeg(b, from, corner), distToSeg(b, corner, to));
+        if (d < 0.72) score += 1 + (0.72 - d) * 4;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        bestCorner = corner;
+      }
+    }
+    return { corner: bestCorner, blocked: bestScore > 0 };
+  }
+
   private async executeMove(
     from: string,
     to: string,
@@ -566,6 +803,13 @@ class GraniteEmpireGame {
     const targetWorld = squareToWorld(move.to);
     const captureSq = move.flags.includes('e') ? getEnPassantCaptureSquare(move) : move.to;
     const victim = move.captured ? this.rigs.get(captureSq) : undefined;
+    const knightRoute =
+      attacker?.type === 'n'
+        ? this.computeKnightRoute(move.from, move.to, attacker, victim)
+        : undefined;
+    const seed = hashSeed(
+      `${this.history.length}:${move.from}${move.to}:${move.color}${move.piece}:${move.captured ?? ''}:${move.promotion ?? ''}:${move.flags}`
+    ).toString(36);
 
     if (attacker) {
       attacker.root.position.y = 0;
@@ -581,19 +825,26 @@ class GraniteEmpireGame {
           victim,
           targetWorld,
           this.config.cinematic,
-          this.allRigs
+          this.allRigs,
+          knightRoute,
+          seed
         );
-        victim.root.removeFromParent();
+        if (this.combat.getGeneration() !== gen) return;
+        // Dead pieces never vanish: collapse rig lives on in the corpse/dragger simulation.
+        this.corpses.addCorpse(victim, victim.color);
         this.allRigs = this.allRigs.filter((r) => r !== victim);
       } else {
         if (victim) {
           victim.alive = false;
+          victim.clearEmbedded();
           victim.root.removeFromParent();
           this.allRigs = this.allRigs.filter((r) => r !== victim);
           this.fx.spawnBlood(targetWorld.clone().add(new THREE.Vector3(0, 1.0, 0)), new THREE.Vector3(0, 0.3, 1), false);
           this.audio.playImpact(false);
         }
-        await this.combat.animateMove(attacker, targetWorld, fastReplay);
+        // Empty-square moves (including pawns) always take the pure normal walk path — never a combat stance.
+        await this.combat.animateMove(attacker, targetWorld, fastReplay, knightRoute);
+        if (this.combat.getGeneration() !== gen) return;
       }
     }
 
@@ -647,8 +898,13 @@ class GraniteEmpireGame {
       this.ui.showBanner('CHECKMATE!', 'win', 3800);
       if (loserKing) {
         this.animating = true;
-        await this.combat.playCheckmateSequence(loserKing, move.color, this.allRigs);
+        await this.combat.playCheckmateSequence(loserKing, move.color, this.allRigs, seed);
+        if (this.combat.getGeneration() !== gen) return;
         this.animating = false;
+        // Slain king also remains as a corpse and is carried out by the defeated side.
+        this.corpses.addCorpse(loserKing, loserColor);
+        this.allRigs = this.allRigs.filter((r) => r !== loserKing);
+        if (kSq) this.rigs.delete(kSq);
       }
       if (this.combat.getGeneration() !== gen) return;
       const winnerName = move.color === 'w' ? 'Chola Empire' : 'Pandiyan Empire';
@@ -684,7 +940,8 @@ class GraniteEmpireGame {
     const savedMoves = [...this.history];
     const wasGameOver = this.gameOver;
     this.cancelPendingWork();
-    this.replayBackup = { moves: savedMoves, gameOver: wasGameOver };
+    const backup = { moves: savedMoves, gameOver: wasGameOver };
+    this.replayBackup = backup;
     const token = ++this.replayToken;
     this.replaying = true;
     this.replayPaused = false;
@@ -710,9 +967,21 @@ class GraniteEmpireGame {
 
     if (this.replayToken === token) {
       this.replaying = false;
+      this.replayPaused = false;
       this.replayBackup = null;
       this.ui.setReplayState(false, savedMoves.length, savedMoves.length);
-      this.ui.showGameOver('Replay Complete', 'Review finished.', true, true);
+      // Restore the real pre-replay game state, board, camera and pending AI turn.
+      this.restoreReplayBackup(backup);
+      if (this.gameOver) {
+        this.ui.showGameOver(
+          'Replay Complete',
+          'Review finished.',
+          this.history.length > 0,
+          this.history.length > 0
+        );
+      } else {
+        this.ui.showBanner('Replay complete', 'info', 2200);
+      }
       this.syncHud();
     }
   }
@@ -722,31 +991,11 @@ class GraniteEmpireGame {
     this.replayBackup = null;
     this.cancelPendingWork();
     if (backup) {
-      this.chess.reset();
-      this.history = [];
-      for (const m of backup.moves) {
-        try {
-          const mv = this.chess.move({ from: m.from, to: m.to, promotion: m.promotion });
-          this.history.push({
-            from: mv.from,
-            to: mv.to,
-            san: mv.san,
-            color: mv.color,
-            piece: mv.piece,
-            captured: mv.captured,
-            promotion: mv.promotion,
-            flags: mv.flags,
-          });
-        } catch {
-          break;
-        }
-      }
-      this.gameOver = backup.gameOver;
-    }
-    this.rebuildBoardPieces();
-    this.syncHud();
-    if (this.gameOver) {
-      this.ui.showGameOver('Battle Ended', 'Resume review or start a new game.', this.history.length > 0, this.history.length > 0);
+      this.restoreReplayBackup(backup);
+      if (this.gameOver) this.showRestoredResult();
+    } else {
+      this.rebuildBoardPieces();
+      this.syncHud();
     }
   }
 
@@ -756,6 +1005,7 @@ class GraniteEmpireGame {
     this.lastTime = now;
 
     this.combat.update(dt);
+    this.corpses.update(dt);
     this.fx.update(dt);
     this.camRig.update(dt);
     this.board.update(

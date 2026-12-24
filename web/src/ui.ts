@@ -3,6 +3,7 @@ import type {
   CameraPreset,
   GameConfig,
   GraphicsQuality,
+  LiveConfig,
   PieceColor,
   PieceType,
 } from './types';
@@ -13,7 +14,7 @@ const STORAGE_KEY = 'chola_pandiyan_chess_cfg_v1';
 
 export interface UiHandlers {
   onStartNewGame(config: GameConfig): void;
-  onConfigLiveChange(config: GameConfig): void;
+  onConfigLiveChange(config: LiveConfig): void;
   onCameraSelect(preset: CameraPreset): void;
   onResign(): void;
   onUndo(): void;
@@ -76,9 +77,18 @@ export class UiController {
 
   private bannerTimer: number | null = null;
   private promoResolver: ((p: PieceType | null) => void) | null = null;
+  private canResign = false;
+  private canReplay = false;
+  private committedMatch: Pick<GameConfig, 'vsAi' | 'playerColor' | 'difficulty' | 'cameraPreset'> = {
+    vsAi: true,
+    playerColor: 'w',
+    difficulty: 0,
+    cameraPreset: 'tactical',
+  };
 
   constructor(private readonly handlers: UiHandlers) {
     this.restoreSavedConfig();
+    this.committedMatch = this.readMatchFields();
 
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     this.controlHint.textContent = isTouch
@@ -88,10 +98,11 @@ export class UiController {
     this.btnCam.addEventListener('click', () => {
       const preset = this.handlers.onCycleCamera();
       this.syncCameraLabel(preset);
+      this.commitMatchFields({ cameraPreset: preset });
     });
     this.btnUndo.addEventListener('click', () => this.handlers.onUndo());
-    this.btnNewTop.addEventListener('click', () => this.handlers.onStartNewGame(this.readConfig()));
-    this.btnSettings.addEventListener('click', () => this.showSettings(true));
+    this.btnNewTop.addEventListener('click', () => this.startNewBattle());
+    this.btnSettings.addEventListener('click', () => this.showSettings());
     this.btnSettingsX.addEventListener('click', () => this.hideSettings());
     this.btnResume.addEventListener('click', () => this.hideSettings());
     this.modalSettings.addEventListener('click', (ev) => {
@@ -103,12 +114,7 @@ export class UiController {
       this.btnMute.textContent = muted ? 'Sound: Off' : 'Sound: On';
     });
 
-    this.btnStart.addEventListener('click', () => {
-      const cfg = this.readConfig();
-      this.saveConfig(cfg);
-      this.hideSettings();
-      this.handlers.onStartNewGame(cfg);
-    });
+    this.btnStart.addEventListener('click', () => this.startNewBattle(true));
     this.btnResign.addEventListener('click', () => {
       this.hideSettings();
       this.handlers.onResign();
@@ -119,10 +125,11 @@ export class UiController {
     });
 
     const emitLive = () => {
-      const cfg = this.readConfig();
-      this.optVolumeVal.textContent = `${Math.round(cfg.masterVolume * 100)}%`;
-      this.saveConfig(cfg);
-      this.handlers.onConfigLiveChange(cfg);
+      const live = this.readLiveConfig();
+      this.optVolumeVal.textContent = `${Math.round(live.masterVolume * 100)}%`;
+      // Persist only committed match setup + live values; pending mode/color/difficulty wait for New Battle.
+      this.saveConfig({ ...live, ...this.committedMatch });
+      this.handlers.onConfigLiveChange(live);
     };
     this.optQuality.addEventListener('change', emitLive);
     this.optCinematic.addEventListener('change', emitLive);
@@ -132,6 +139,7 @@ export class UiController {
     this.optCamera.addEventListener('change', () => {
       const preset = this.optCamera.value as CameraPreset;
       this.syncCameraLabel(preset);
+      this.commitMatchFields({ cameraPreset: preset });
       this.handlers.onCameraSelect(preset);
     });
 
@@ -152,7 +160,7 @@ export class UiController {
     });
     this.btnGoAgain.addEventListener('click', () => {
       this.modalGameOver.classList.add('hidden');
-      this.handlers.onStartNewGame(this.readConfig());
+      this.startNewBattle();
     });
 
     this.btnReplayPause.addEventListener('click', () => {
@@ -184,6 +192,9 @@ export class UiController {
       if (typeof cfg.vsAi === 'boolean') this.optMode.value = cfg.vsAi ? 'ai' : 'local';
       if (cfg.playerColor === 'w' || cfg.playerColor === 'b') this.optColor.value = cfg.playerColor;
       if (cfg.difficulty !== undefined) this.optDifficulty.value = String(cfg.difficulty);
+      if (cfg.cameraPreset === 'tactical' || cfg.cameraPreset === 'top' || cfg.cameraPreset === 'cinematic' || cfg.cameraPreset === 'free') {
+        this.optCamera.value = cfg.cameraPreset;
+      }
       if (cfg.quality !== undefined) this.optQuality.value = String(cfg.quality);
       if (typeof cfg.cinematic === 'boolean') this.optCinematic.checked = cfg.cinematic;
       if (typeof cfg.autoFlip === 'boolean') this.optAutoFlip.checked = cfg.autoFlip;
@@ -198,16 +209,52 @@ export class UiController {
     }
   }
 
-  readConfig(): GameConfig {
+  readLiveConfig(): LiveConfig {
     return {
-      vsAi: this.optMode.value === 'ai',
-      playerColor: this.optColor.value as PieceColor,
-      difficulty: parseInt(this.optDifficulty.value, 10) as AiDifficulty,
       cinematic: this.optCinematic.checked,
       autoFlip: this.optAutoFlip.checked,
       quality: parseInt(this.optQuality.value, 10) as GraphicsQuality,
       musicEnabled: this.optMusic.checked,
       masterVolume: parseInt(this.optVolume.value, 10) / 100,
+    };
+  }
+
+  private readMatchFields(): Pick<GameConfig, 'vsAi' | 'playerColor' | 'difficulty' | 'cameraPreset'> {
+    const cameraValue = this.optCamera.value;
+    return {
+      vsAi: this.optMode.value === 'ai',
+      playerColor: this.optColor.value as PieceColor,
+      difficulty: parseInt(this.optDifficulty.value, 10) as AiDifficulty,
+      cameraPreset: (cameraValue === 'top' || cameraValue === 'cinematic' || cameraValue === 'free'
+        ? cameraValue
+        : 'tactical') as CameraPreset,
+    };
+  }
+
+  /** Commit immediately-applied fields (camera preset) without saving pending match-setup edits. */
+  private commitMatchFields(patch: Partial<Pick<GameConfig, 'cameraPreset'>>): void {
+    this.committedMatch = { ...this.committedMatch, ...patch };
+    this.saveConfig({ ...this.readLiveConfig(), ...this.committedMatch });
+  }
+
+  /** Commit the whole Settings form (mode/color/difficulty/camera + live values) and start a new battle. */
+  private startNewBattle(hideSettings = false): void {
+    const cfg = this.readConfig();
+    this.committedMatch = {
+      vsAi: cfg.vsAi,
+      playerColor: cfg.playerColor,
+      difficulty: cfg.difficulty,
+      cameraPreset: cfg.cameraPreset,
+    };
+    this.saveConfig(cfg);
+    if (hideSettings) this.hideSettings();
+    this.handlers.onStartNewGame(cfg);
+  }
+
+  readConfig(): GameConfig {
+    return {
+      ...this.readLiveConfig(),
+      ...this.readMatchFields(),
     };
   }
 
@@ -229,13 +276,15 @@ export class UiController {
     this.loadingOverlay.classList.toggle('hidden', done);
   }
 
-  showSettings(canResign = true, canReplay = false): void {
+  showSettings(canResign = this.canResign, canReplay = this.canReplay): void {
     this.btnResign.disabled = !canResign;
     this.btnReplayMenu.disabled = !canReplay;
     this.modalSettings.classList.remove('hidden');
   }
 
   setMenuActionsEnabled(canResign: boolean, canReplay: boolean): void {
+    this.canResign = canResign;
+    this.canReplay = canReplay;
     this.btnResign.disabled = !canResign;
     this.btnReplayMenu.disabled = !canReplay;
   }

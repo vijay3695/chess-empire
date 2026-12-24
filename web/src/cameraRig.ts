@@ -13,6 +13,7 @@ export class CameraRig {
   private shakeMag = 0;
   private shakeTime = 0;
   private shakeDur = 0;
+  private readonly shakeOffset = new THREE.Vector3();
 
   constructor(camera: THREE.PerspectiveCamera, dom: HTMLElement) {
     this.camera = camera;
@@ -47,6 +48,7 @@ export class CameraRig {
   }
 
   applyPreset(preset: CameraPreset, side: PieceColor, immediate = false): void {
+    this.clearShakeOffset();
     this.preset = preset;
     this.side = side;
     this.focusActive = false;
@@ -164,15 +166,6 @@ export class CameraRig {
     this.goalPos = bestPos;
   }
 
-  /** Wait until camera is comfortably framed on the duel before strikes begin! */
-  isSettled(threshold = 1.15): boolean {
-    if (!this.goalPos || !this.goalTarget) return true;
-    return (
-      this.camera.position.distanceTo(this.goalPos) < threshold &&
-      this.controls.target.distanceTo(this.goalTarget) < threshold * 0.6
-    );
-  }
-
   focusArrowVolley(kingPos: THREE.Vector3, attackerSide: PieceColor): void {
     this.focusActive = true;
     const sgn = attackerSide === 'w' ? -1 : 1;
@@ -198,7 +191,17 @@ export class CameraRig {
     this.shakeTime = this.shakeDur;
   }
 
+  /** Remove last frame's ephemeral shake so OrbitControls always moves the clean base camera. */
+  private clearShakeOffset(): void {
+    if (this.shakeOffset.lengthSq() > 0) {
+      this.camera.position.sub(this.shakeOffset);
+      this.shakeOffset.set(0, 0, 0);
+    }
+  }
+
   update(dt: number): void {
+    this.clearShakeOffset();
+
     if (this.goalPos && this.goalTarget) {
       // Snappy swift lock-in during active combat so action is framed cleanly with zero dead wait!
       const speed = this.focusActive ? 11.2 : 5.2;
@@ -219,12 +222,19 @@ export class CameraRig {
 
     if (this.shakeTime > 0) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
-      const decay = this.shakeTime / this.shakeDur;
-      const amp = this.shakeMag * decay;
-      this.camera.position.x += (Math.random() - 0.5) * amp;
-      this.camera.position.y += (Math.random() - 0.5) * amp * 0.7;
-      this.camera.position.z += (Math.random() - 0.5) * amp;
-      if (this.shakeTime <= 0) this.shakeMag = 0;
+      if (this.shakeTime <= 0) {
+        this.shakeMag = 0;
+      } else {
+        const decay = this.shakeTime / this.shakeDur;
+        const amp = this.shakeMag * decay;
+        // Purely ephemeral additive offset: subtracted at the start of the next update (zero drift).
+        this.shakeOffset.set(
+          (Math.random() - 0.5) * amp,
+          (Math.random() - 0.5) * amp * 0.7,
+          (Math.random() - 0.5) * amp
+        );
+        this.camera.position.add(this.shakeOffset);
+      }
     }
   }
 }

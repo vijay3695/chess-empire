@@ -58,10 +58,31 @@ interface FlightTask {
   age: number;
   dur: number;
   spinZ: number;
+  spinAngle: number;
   resolve: (obj: THREE.Group) => void;
 }
 
-const MAX_SPLATTERS = 14;
+interface ThrustStrike {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  life: number;
+  maxLen: number;
+  width: number;
+}
+
+interface BloodPool {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  age: number;
+  grow: number;
+  startScale: number;
+  targetScale: number;
+  opacity: number;
+}
+
+const MAX_SPLATTERS = 32;
+const MAX_POOLS = 24;
 
 function seededRand(seed: number): () => number {
   let s = seed >>> 0;
@@ -219,6 +240,52 @@ function makeSlashArcTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Sharp linear lance/spear thrust glint — visually distinct from the crescent sword slash. */
+function makeSpearThrustTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 64;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, w, h);
+
+  const g = ctx.createLinearGradient(0, h * 0.5, w, h * 0.5);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.24, 'rgba(255,246,220,0.32)');
+  g.addColorStop(0.68, 'rgba(255,255,255,0.95)');
+  g.addColorStop(0.88, 'rgba(255,228,168,0.82)');
+  g.addColorStop(1, 'rgba(255,220,150,0)');
+
+  // Long diamond lance shaft with a hot needle core
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.5);
+  ctx.lineTo(w * 0.30, h * 0.40);
+  ctx.lineTo(w * 0.86, h * 0.46);
+  ctx.lineTo(w, h * 0.5);
+  ctx.lineTo(w * 0.86, h * 0.54);
+  ctx.lineTo(w * 0.30, h * 0.60);
+  ctx.closePath();
+  ctx.fill();
+
+  const core = ctx.createLinearGradient(0, 0, w, 0);
+  core.addColorStop(0, 'rgba(255,255,255,0)');
+  core.addColorStop(0.6, 'rgba(255,255,255,0.95)');
+  core.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.strokeStyle = core;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.05, h * 0.5);
+  ctx.lineTo(w * 0.98, h * 0.5);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function buildSpearMesh(mats: SpearMaterials, length = 2.1): THREE.Group {
   const g = new THREE.Group();
   const shaftGeo = new THREE.CylinderGeometry(0.020, 0.025, length * 0.78, 8);
@@ -299,8 +366,10 @@ export class FxSystem {
   private readonly puffs: SpritePuff[] = [];
   private readonly rings: RingWave[] = [];
   private readonly slashes: SlashArc[] = [];
+  private readonly thrusts: ThrustStrike[] = [];
   private readonly flights: FlightTask[] = [];
   private readonly splatters: THREE.Mesh[] = [];
+  private readonly pools: BloodPool[] = [];
   private readonly looseObjects: THREE.Object3D[] = [];
 
   // Tapered elongated streak aligned along +Z so lookAt(pos + vel) stretches liquid/spark along motion!
@@ -308,6 +377,7 @@ export class FxSystem {
   private readonly sparkStreakGeo: THREE.CylinderGeometry;
   private readonly ringGeo = new THREE.RingGeometry(0.42, 0.54, 32);
   private readonly slashGeo = new THREE.PlaneGeometry(2.15, 1.08);
+  private readonly thrustGeo = new THREE.PlaneGeometry(2.6, 0.46);
   private readonly splatterGeo = new THREE.PlaneGeometry(1.55, 1.15);
 
   private readonly bloodSplatterTexs: THREE.CanvasTexture[];
@@ -315,6 +385,7 @@ export class FxSystem {
   private readonly dustTex: THREE.CanvasTexture;
   private readonly flashTex: THREE.CanvasTexture;
   private readonly slashTex: THREE.CanvasTexture;
+  private readonly thrustTex: THREE.CanvasTexture;
 
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpNext = new THREE.Vector3();
@@ -353,6 +424,7 @@ export class FxSystem {
       911
     );
     this.slashTex = makeSlashArcTexture();
+    this.thrustTex = makeSpearThrustTexture();
   }
 
   trackLooseObject(obj: THREE.Object3D): void {
@@ -595,6 +667,110 @@ export class FxSystem {
     }
   }
 
+  /**
+   * Persistent growing blood decal (used for corpse pooling, oozing and drag trails).
+   * Uses the same organic splatter canvases, kept dark & wet and capped so long games stay fast.
+   */
+  spawnBloodPool(
+    pos: THREE.Vector3,
+    opts?: { scale?: number; angle?: number; dark?: boolean; grow?: number; opacity?: number }
+  ): void {
+    const tex = this.bloodSplatterTexs[Math.floor(Math.random() * this.bloodSplatterTexs.length)];
+    const targetScale = opts?.scale ?? 0.85;
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: opts?.dark ? 0xb8b0b0 : 0xffffff,
+      transparent: true,
+      opacity: opts?.opacity ?? (opts?.dark ? 0.72 : 0.82),
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const mesh = new THREE.Mesh(this.splatterGeo, mat);
+    mesh.rotation.x = -Math.PI * 0.5;
+    mesh.rotation.z = opts?.angle ?? Math.random() * Math.PI * 2;
+    mesh.position.set(
+      pos.x + (Math.random() - 0.5) * 0.16,
+      0.031 + (this.splatters.length + this.pools.length) * 0.00045,
+      pos.z + (Math.random() - 0.5) * 0.16
+    );
+    const startScale = targetScale * 0.16;
+    mesh.scale.set(startScale, startScale * 0.86, 1);
+    this.group.add(mesh);
+    this.pools.push({
+      mesh,
+      mat,
+      age: 0,
+      grow: Math.max(0.08, opts?.grow ?? 0.55),
+      startScale,
+      targetScale,
+      opacity: mat.opacity,
+    });
+    while (this.pools.length > MAX_POOLS) {
+      const old = this.pools.shift()!;
+      old.mat.dispose();
+      old.mesh.removeFromParent();
+    }
+  }
+
+  /** Ongoing low blood seep: small wet pool pulse + a few dark low droplets. */
+  spawnBloodOoze(pos: THREE.Vector3, dir?: THREE.Vector3, scale = 0.7): void {
+    const angle = dir ? Math.atan2(dir.z, dir.x) : Math.random() * Math.PI * 2;
+    this.spawnBloodPool(pos, {
+      scale: scale * (0.8 + Math.random() * 0.35),
+      angle: angle + (Math.random() - 0.5) * 0.8,
+      grow: 0.8,
+      opacity: 0.78,
+    });
+    const drops = 2 + Math.floor(Math.random() * 2);
+    const palette = [0x4a0408, 0x65080d, 0x7a0d13];
+    const baseDir = dir ? dir.clone().setY(0).normalize() : new THREE.Vector3(0, 0, 1);
+    for (let i = 0; i < drops; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: palette[Math.floor(Math.random() * palette.length)],
+        transparent: true,
+        opacity: 0.88,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.bloodStreakGeo, mat);
+      mesh.position.set(pos.x + (Math.random() - 0.5) * 0.34, 0.09 + Math.random() * 0.08, pos.z + (Math.random() - 0.5) * 0.34);
+      const vel = new THREE.Vector3(
+        baseDir.x * (0.25 + Math.random() * 0.35) + (Math.random() - 0.5) * 0.55,
+        0.25 + Math.random() * 0.32,
+        baseDir.z * (0.25 + Math.random() * 0.35) + (Math.random() - 0.5) * 0.55
+      );
+      this.tmpVec.copy(mesh.position).add(vel);
+      mesh.lookAt(this.tmpVec);
+      this.group.add(mesh);
+      this.streaks.push({
+        mesh,
+        vel,
+        drag: 2.4,
+        gravity: 8.5,
+        age: 0,
+        life: 0.28 + Math.random() * 0.16,
+        startLen: 0.42 + Math.random() * 0.25,
+        endLen: 0.2,
+        fadeMat: mat,
+        killAtGround: true,
+      });
+    }
+  }
+
+  /** Blood smeared on granite behind a corpse being dragged off the board. */
+  spawnBloodTrail(pos: THREE.Vector3, dir: THREE.Vector3, scale = 0.66): void {
+    const angle = Math.atan2(dir.z, dir.x);
+    this.spawnBloodPool(pos, {
+      scale: scale * (0.82 + Math.random() * 0.3),
+      angle: angle + (Math.random() - 0.5) * 0.5,
+      grow: 0.22,
+      opacity: 0.76,
+    });
+    if (Math.random() < 0.55) {
+      this.spawnBloodOoze(pos.clone().addScaledVector(dir, 0.18), dir, scale * 0.55);
+    }
+  }
+
   spawnSlashArc(
     origin: THREE.Vector3,
     yaw: number,
@@ -632,6 +808,66 @@ export class FxSystem {
     });
   }
 
+  /** Fast linear spear/lance thrust flash along the facing direction (never a sword crescent). */
+  spawnSpearThrust(
+    origin: THREE.Vector3,
+    yaw: number,
+    localOffset: THREE.Vector3,
+    heavy = false
+  ): void {
+    const mat = new THREE.MeshBasicMaterial({
+      map: this.thrustTex,
+      color: heavy ? 0xffe4a0 : 0xf4f8ff,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const mesh = new THREE.Mesh(this.thrustGeo, mat);
+    const worldOff = localOffset.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    mesh.position.copy(origin).add(worldOff);
+    mesh.rotation.order = 'YXZ';
+    mesh.rotation.y = yaw - Math.PI * 0.5;
+    mesh.rotation.z = 0.10;
+    mesh.scale.set(0.34, heavy ? 1.4 : 1.0, 1);
+    this.group.add(mesh);
+    this.thrusts.push({
+      mesh,
+      mat,
+      age: 0,
+      life: heavy ? 0.17 : 0.135,
+      maxLen: heavy ? 1.26 : 0.98,
+      width: heavy ? 1.38 : 0.98,
+    });
+  }
+
+  /** Short un-arced forward stab used for melee second-spear takedown; resolves same as flySpear. */
+  thrustSpear(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    mats: SpearMaterials,
+    dur = 0.16
+  ): Promise<THREE.Group> {
+    const mesh = buildSpearMesh(mats, 2.4);
+    mesh.position.copy(from);
+    mesh.lookAt(to);
+    this.group.add(mesh);
+    return new Promise((resolve) => {
+      this.flights.push({
+        obj: mesh,
+        from: from.clone(),
+        to: to.clone(),
+        arcY: 0.02,
+        age: 0,
+        dur: Math.max(0.08, dur),
+        spinZ: 0,
+        spinAngle: 0,
+        resolve: () => resolve(mesh),
+      });
+    });
+  }
+
   flySpear(
     from: THREE.Vector3,
     to: THREE.Vector3,
@@ -652,6 +888,7 @@ export class FxSystem {
         age: 0,
         dur: Math.max(0.08, dur),
         spinZ: 0,
+        spinAngle: 0,
         resolve: () => resolve(mesh),
       });
     });
@@ -671,6 +908,7 @@ export class FxSystem {
         age: 0,
         dur: Math.max(0.08, dur),
         spinZ: 12,
+        spinAngle: 0,
         resolve: () => resolve(mesh),
       });
     });
@@ -755,6 +993,34 @@ export class FxSystem {
       s.mat.opacity = 0.88 * (1 - t * t);
     }
 
+    for (let i = this.thrusts.length - 1; i >= 0; i--) {
+      const th = this.thrusts[i];
+      th.age += dt;
+      const t = Math.min(1, th.age / th.life);
+      if (t >= 1) {
+        th.mesh.removeFromParent();
+        th.mat.dispose();
+        this.thrusts.splice(i, 1);
+        continue;
+      }
+      // Snap outward quickly, then thin out as the glint dissipates
+      const reach = 1 - (1 - t) * (1 - t) * (1 - t);
+      th.mesh.scale.x = 0.34 + (th.maxLen - 0.34) * reach;
+      th.mesh.scale.y = th.width * (1 - t * 0.45);
+      th.mat.opacity = 0.96 * (1 - t * t);
+    }
+
+    for (let i = this.pools.length - 1; i >= 0; i--) {
+      const p = this.pools[i];
+      p.age += dt;
+      const t = Math.min(1, p.age / p.grow);
+      const e = 1 - (1 - t) * (1 - t);
+      const sc = THREE.MathUtils.lerp(p.startScale, p.targetScale, e);
+      p.mesh.scale.set(sc, sc * 0.86, 1);
+      // Slow wet sheen pulse so pooling blood still feels alive
+      p.mat.opacity = p.opacity * (0.9 + 0.1 * Math.sin(p.age * 1.7));
+    }
+
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const f = this.flights[i];
       f.age += dt;
@@ -767,11 +1033,10 @@ export class FxSystem {
         this.tmpNext.y += Math.sin(tNext * Math.PI) * f.arcY;
         f.obj.position.copy(this.tmpVec);
         f.obj.lookAt(this.tmpNext);
+        // Absolute spin relative to lookAt orientation (never accumulates quadratically!)
+        if (f.spinZ !== 0) f.obj.rotateZ(f.age * f.spinZ);
       } else {
         f.obj.position.copy(f.to);
-      }
-      if (f.spinZ !== 0) {
-        f.obj.rotateZ(f.age * f.spinZ);
       }
       if (t >= 1) {
         this.flights.splice(i, 1);
@@ -804,6 +1069,18 @@ export class FxSystem {
       s.mat.dispose();
     }
     this.slashes.length = 0;
+
+    for (const th of this.thrusts) {
+      th.mesh.removeFromParent();
+      th.mat.dispose();
+    }
+    this.thrusts.length = 0;
+
+    for (const p of this.pools) {
+      p.mat.dispose();
+      p.mesh.removeFromParent();
+    }
+    this.pools.length = 0;
 
     for (const f of this.flights) {
       f.obj.removeFromParent();
