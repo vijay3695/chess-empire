@@ -301,7 +301,8 @@ export class CombatDirector {
     const curYaw = rig.root.rotation.y;
     const remYaw = shortestAngleDiff(curYaw, faceYaw);
     const dur = THREE.MathUtils.clamp((0.72 + dist * 0.075) / speedDiv, 0.55, 1.3);
-    const peakY = fast ? 1.35 : 2.05;
+    // A natural clearing hop over the blocking piece — never a soaring circus jump.
+    const peakY = fast ? 0.48 : 0.7;
     rig.playAnim('run', { loop: true, speed: 1.3 * speedDiv, fade: 0.1 });
 
     await this.tween(dur, (t) => {
@@ -310,7 +311,7 @@ export class CombatDirector {
       rig.root.position.lerpVectors(startPos, targetPos, pos);
       rig.root.position.y = Math.sin(t * Math.PI) * peakY;
       rig.root.rotation.y = curYaw + remYaw * easeOutCubic(Math.min(1, t * 3));
-      rig.root.rotation.x = -Math.cos(t * Math.PI) * 0.22;
+      rig.root.rotation.x = -Math.cos(t * Math.PI) * 0.12;
       rig.setAnimTimeScale((0.72 + vel * 0.45) * speedDiv);
     });
     if (this.generation !== gen) return;
@@ -336,7 +337,9 @@ export class CombatDirector {
       void (async () => {
         await this.wait(delay);
         if (this.generation !== gen || !ally.alive || ally.busy || ally.getReactionSeq() !== seq) return;
-        const dur = Math.max(1.08, ally.playAnim('celebrate', { loop: false, speed: 1.05, fade: 0.16, clamp: false }));
+        // Clamp the one-shot celebrate pose so the cross-fade back to idle blends from its final
+        // pose instead of dropping both actions to the bind pose (which stood riders on horses).
+        const dur = Math.max(1.08, ally.playAnim('celebrate', { loop: false, speed: 1.05, fade: 0.16, clamp: true }));
         const bounceDur = Math.min(dur, 1.3);
         await this.tween(bounceDur, (t) => {
           if (
@@ -1015,7 +1018,7 @@ export class CombatDirector {
     const vdYaw = shortestAngleDiff(vYaw, victimFace);
     // Impact late in the arc (near landing) with a slower full leap
     const strikeU = THREE.MathUtils.clamp(1 - 1.0 / Math.max(fullDist, 2.2), 0.7, 0.84);
-    const peakY = 2.2;
+    const peakY = 0.78;
 
     attacker.playAnim('walk', { loop: true, speed: 1.2, fade: 0.1 });
     await this.tween(0.22, (t) => {
@@ -1040,7 +1043,7 @@ export class CombatDirector {
       const { pos, vel } = smoothStep5(t);
       attacker.root.position.lerpVectors(startPos, targetPos, pos);
       attacker.root.position.y = Math.sin(t * Math.PI) * peakY;
-      attacker.root.rotation.x = -Math.cos(t * Math.PI) * 0.22;
+      attacker.root.rotation.x = -Math.cos(t * Math.PI) * 0.11;
       if (t < 0.65) {
         attacker.root.rotation.y = curYaw + remYaw * easeOutCubic(Math.min(1, t / 0.55));
       }
@@ -1320,7 +1323,7 @@ export class CombatDirector {
         const landSpot = targetPos.clone().addScaledVector(toTarget, -2.0);
         landSpot.y = 0;
         const spear2Promise = this.fx.flySpear(
-          leapStart.clone().add(new THREE.Vector3(0, 2.25, 0)),
+          leapStart.clone().add(new THREE.Vector3(0, 1.38, 0)),
           s2To,
           spearMats,
           0.32,
@@ -1331,8 +1334,8 @@ export class CombatDirector {
           if (this.generation !== gen) return;
           const { pos } = smoothStep5(t);
           attacker.root.position.lerpVectors(leapStart, landSpot, pos);
-          attacker.root.position.y = Math.sin(t * Math.PI) * 2.15;
-          attacker.root.rotation.x = -Math.cos(t * Math.PI) * 0.2;
+          attacker.root.position.y = Math.sin(t * Math.PI) * 0.72;
+          attacker.root.rotation.x = -Math.cos(t * Math.PI) * 0.1;
         });
         attacker.root.rotation.x = 0;
         spear2 = await spear2Promise;
@@ -1651,7 +1654,8 @@ export class CombatDirector {
               this.fx.spawnSparks(target, new THREE.Vector3(0, 1, 0), 5);
               this.cam.addShake(i >= 8 ? 0.24 : 0.12, 0.16);
             } else {
-              this.fx.trackLooseObject(arrow);
+              // Ground arrows are short-lived battlefield debris, never permanent markers at the kill square.
+              this.fx.trackLooseObject(arrow, 0.55 + rng() * 0.35);
               this.fx.spawnDust(target, false);
               this.fx.spawnSparks(target, new THREE.Vector3(0, 1, 0), 4);
               this.audio.playArrowHit(false);

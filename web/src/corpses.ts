@@ -159,7 +159,13 @@ export class CorpseSystem {
     ahead: number,
     spawnPos: THREE.Vector3
   ): DraggerActor {
-    const rig = this.lib.spawn(task.color, type, '', this.materials);
+    const rig = this.lib.spawn(
+      task.color,
+      type,
+      '',
+      this.materials,
+      isElephant ? { draggerElephant: true } : undefined
+    );
     rig.root.position.copy(spawnPos);
     rig.busy = true;
     rig.playAnim('walk', { loop: true, speed: isElephant ? 1.0 : 1.15, fade: 0.1 });
@@ -365,8 +371,8 @@ export class CorpseSystem {
         const trailPos = pos.clone().addScaledVector(c.dragDir, -0.3);
         this.fx.spawnBloodTrail(trailPos, c.dragDir, c.type === 'b' ? 0.95 : c.type === 'n' ? 0.8 : 0.68);
       }
-      if (c.timer > 0.25 && c.rng() < dt * 3.2) {
-        this.fx.spawnDust(pos, c.type === 'b');
+      if (c.timer > 0.25 && c.rng() < dt * 2.4) {
+        this.fx.spawnDragDust(pos, c.type === 'b');
       }
 
       if (t >= 1) {

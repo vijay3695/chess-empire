@@ -27,6 +27,41 @@ function makeGrainTexture(seed: number, amp: number, scale = 128): THREE.CanvasT
   return tex;
 }
 
+/** Re-tone the 0 A.D. elephant hide texture into a dusty, unarmored working-elephant grey (no team colors). */
+function makeDustyElephantTexture(img: CanvasImageSource): THREE.CanvasTexture {
+  const anyImg = img as unknown as { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number };
+  const width = anyImg.naturalWidth || anyImg.width || 512;
+  const height = anyImg.naturalHeight || anyImg.height || 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  // Soften painted harness/armor motifs out of the hide before retoning so the working elephant reads as bare grey skin.
+  ctx.filter = `blur(${Math.max(2, Math.round(width / 220))}px)`;
+  ctx.drawImage(img, 0, 0, width, height);
+  ctx.filter = 'none';
+  const d = ctx.getImageData(0, 0, width, height);
+  const px = d.data;
+  for (let i = 0; i < px.length; i += 4) {
+    const lum = (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255;
+    // Compress contrast hard so gilded/team-color armor motifs melt into natural hide wrinkles.
+    const v = Math.max(0, Math.min(1, 0.5 + (lum - 0.5) * 0.34));
+    // Warm ash-grey palette, lighter than the board war elephant so it reads as a separate beast.
+    px[i] = Math.round(72 + v * 86);
+    px[i + 1] = Math.round(68 + v * 82);
+    px[i + 2] = Math.round(62 + v * 76);
+  }
+  ctx.putImageData(d, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.flipY = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class PieceMaterials {
   private readonly texCache = new Map<string, THREE.Texture>();
   private readonly matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -87,6 +122,50 @@ export class PieceMaterials {
         side: opts?.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
       });
       this.matCache.set(key, mat);
+    }
+    return mat;
+  }
+
+  /** Plain dusty-grey working elephant used only by the off-board corpse draggers. */
+  getDraggerElephantMat(): THREE.MeshStandardMaterial {
+    const key = 'elephant_dragger_hide';
+    const cachedMat = this.matCache.get(key);
+    if (cachedMat) return cachedMat;
+
+    const normalMap = this.getTexture('elephant_hero_norm.png', true);
+    const mat = new THREE.MeshStandardMaterial({
+      map: this.getTexture('elephant_hero_w.jpg'),
+      normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      color: 0xffffff,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.5,
+    });
+    this.matCache.set(key, mat);
+
+    const applyTint = (img: CanvasImageSource) => {
+      const tex = makeDustyElephantTexture(img);
+      mat.map = tex;
+      mat.needsUpdate = true;
+    };
+    const sourceTex = this.texCache.get('elephant_hero_w.jpg_c');
+    const readyImg = sourceTex?.image as (CanvasImageSource & { width?: number }) | undefined;
+    if (readyImg && readyImg.width) {
+      applyTint(readyImg);
+    } else {
+      // The base hide texture is already streaming in for the war elephant; tint once it arrives.
+      this.loader.load(
+        './assets/zeroad/textures/elephant_hero_w.jpg',
+        (raw) => {
+          applyTint(raw.image);
+          raw.dispose();
+        },
+        undefined,
+        () => {
+          // Keep the base texture as a graceful fallback if the derived canvas cannot load.
+        }
+      );
     }
     return mat;
   }

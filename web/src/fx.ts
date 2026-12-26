@@ -62,6 +62,12 @@ interface FlightTask {
   resolve: (obj: THREE.Group) => void;
 }
 
+interface LooseObjectEntry {
+  obj: THREE.Object3D;
+  age: number;
+  ttl: number;
+}
+
 interface ThrustStrike {
   mesh: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
@@ -360,6 +366,18 @@ export function buildArrowMesh(): THREE.Group {
   return g;
 }
 
+/** Move the projectile origin from its shaft center to the blade/arrow tip so impacts land AT `to`. */
+function anchorProjectileAtTip(group: THREE.Group, tipDistance: number): THREE.Group {
+  for (const child of group.children) {
+    child.position.z -= tipDistance;
+  }
+  return group;
+}
+
+const SPEAR_TIP_SHAFT_FACTOR = 0.65;
+const SPEAR_BLADE_HALF = 0.21;
+const ARROW_TIP_DISTANCE = 0.72;
+
 export class FxSystem {
   readonly group = new THREE.Group();
   private readonly streaks: StreakParticle[] = [];
@@ -370,7 +388,7 @@ export class FxSystem {
   private readonly flights: FlightTask[] = [];
   private readonly splatters: THREE.Mesh[] = [];
   private readonly pools: BloodPool[] = [];
-  private readonly looseObjects: THREE.Object3D[] = [];
+  private readonly looseObjects: LooseObjectEntry[] = [];
 
   // Tapered elongated streak aligned along +Z so lookAt(pos + vel) stretches liquid/spark along motion!
   private readonly bloodStreakGeo: THREE.CylinderGeometry;
@@ -427,12 +445,16 @@ export class FxSystem {
     this.thrustTex = makeSpearThrustTexture();
   }
 
-  trackLooseObject(obj: THREE.Object3D): void {
-    this.looseObjects.push(obj);
+  /** Track a short-lived war projectile (e.g. ground arrow). Auto-removed after ttl so nothing lingers after a kill. */
+  trackLooseObject(obj: THREE.Object3D, ttl = 0.9): void {
+    this.looseObjects.push({ obj, age: 0, ttl: Math.max(0.12, ttl) });
   }
 
   releaseProjectile(obj: THREE.Object3D): void {
     obj.removeFromParent();
+    for (let i = this.looseObjects.length - 1; i >= 0; i--) {
+      if (this.looseObjects[i].obj === obj) this.looseObjects.splice(i, 1);
+    }
   }
 
   spawnShockwave(pos: THREE.Vector3, heavy = false, gold = false): void {
@@ -520,36 +542,71 @@ export class FxSystem {
   }
 
   spawnDust(pos: THREE.Vector3, heavy = false): void {
-    const count = heavy ? 12 : 6;
+    const count = heavy ? 9 : 6;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.SpriteMaterial({
         map: this.dustTex,
         transparent: true,
-        opacity: heavy ? 0.62 : 0.44,
+        opacity: heavy ? 0.5 : 0.42,
         depthWrite: false,
       });
       const sprite = new THREE.Sprite(mat);
       const ang = (i / count) * Math.PI * 2 + Math.random() * 0.6;
-      const spd = (heavy ? 1.4 : 0.8) + Math.random() * (heavy ? 1.6 : 0.9);
+      const spd = (heavy ? 1.3 : 0.8) + Math.random() * (heavy ? 1.4 : 0.9);
       sprite.position.set(
         pos.x + Math.cos(ang) * 0.26,
         0.22 + Math.random() * 0.25,
         pos.z + Math.sin(ang) * 0.26
       );
-      const startScale = heavy ? 0.95 : 0.55;
+      const startScale = heavy ? 0.85 : 0.55;
       sprite.scale.setScalar(startScale);
       this.group.add(sprite);
       this.puffs.push({
         sprite,
         mat,
-        vel: new THREE.Vector3(Math.cos(ang) * spd, (heavy ? 0.95 : 0.55) + Math.random() * 0.65, Math.sin(ang) * spd),
+        vel: new THREE.Vector3(Math.cos(ang) * spd, (heavy ? 0.85 : 0.55) + Math.random() * 0.6, Math.sin(ang) * spd),
         drag: 1.9,
         gravity: -0.15,
         age: 0,
-        life: heavy ? 1.15 + Math.random() * 0.4 : 0.65 + Math.random() * 0.24,
+        life: heavy ? 0.95 + Math.random() * 0.3 : 0.65 + Math.random() * 0.24,
         startScale,
-        endScale: heavy ? 3.2 : 1.75,
-        baseOpacity: heavy ? 0.62 : 0.44,
+        endScale: heavy ? 2.4 : 1.75,
+        baseOpacity: heavy ? 0.5 : 0.42,
+      });
+    }
+  }
+
+  /** Low, thin scuff cloud kicked up while a corpse is dragged — never a fog bank over the body. */
+  spawnDragDust(pos: THREE.Vector3, heavy = false): void {
+    const count = heavy ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.SpriteMaterial({
+        map: this.dustTex,
+        transparent: true,
+        opacity: heavy ? 0.22 : 0.16,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      const ang = Math.random() * Math.PI * 2;
+      sprite.position.set(
+        pos.x + (Math.random() - 0.5) * 0.7,
+        0.12 + Math.random() * 0.14,
+        pos.z + (Math.random() - 0.5) * 0.7
+      );
+      const startScale = heavy ? 0.4 : 0.27;
+      sprite.scale.setScalar(startScale);
+      this.group.add(sprite);
+      this.puffs.push({
+        sprite,
+        mat,
+        vel: new THREE.Vector3(Math.cos(ang) * 0.28, 0.2 + Math.random() * 0.16, Math.sin(ang) * 0.28),
+        drag: 2.4,
+        gravity: -0.05,
+        age: 0,
+        life: 0.5 + Math.random() * 0.2,
+        startScale,
+        endScale: heavy ? 1.3 : 0.9,
+        baseOpacity: heavy ? 0.22 : 0.16,
       });
     }
   }
@@ -849,7 +906,11 @@ export class FxSystem {
     mats: SpearMaterials,
     dur = 0.16
   ): Promise<THREE.Group> {
-    const mesh = buildSpearMesh(mats, 2.4);
+    const len = 2.4;
+    const mesh = anchorProjectileAtTip(
+      buildSpearMesh(mats, len),
+      len * SPEAR_TIP_SHAFT_FACTOR + SPEAR_BLADE_HALF
+    );
     mesh.position.copy(from);
     mesh.lookAt(to);
     this.group.add(mesh);
@@ -875,7 +936,11 @@ export class FxSystem {
     dur = 0.34,
     arcY = 0.85
   ): Promise<THREE.Group> {
-    const mesh = buildSpearMesh(mats, 2.1);
+    const len = 2.1;
+    const mesh = anchorProjectileAtTip(
+      buildSpearMesh(mats, len),
+      len * SPEAR_TIP_SHAFT_FACTOR + SPEAR_BLADE_HALF
+    );
     mesh.position.copy(from);
     mesh.lookAt(to);
     this.group.add(mesh);
@@ -895,7 +960,10 @@ export class FxSystem {
   }
 
   flyArrow(from: THREE.Vector3, to: THREE.Vector3, dur = 0.36, arcY = 1.65): Promise<THREE.Group> {
-    const mesh = buildArrowMesh();
+    const arrow = buildArrowMesh();
+    // Chess-scale fletched war arrow (~0.85m) so it reads as embedded ammunition, not a giant lance.
+    arrow.scale.setScalar(0.66);
+    const mesh = anchorProjectileAtTip(arrow, ARROW_TIP_DISTANCE);
     mesh.position.copy(from);
     mesh.lookAt(to);
     this.group.add(mesh);
@@ -1021,6 +1089,15 @@ export class FxSystem {
       p.mat.opacity = p.opacity * (0.9 + 0.1 * Math.sin(p.age * 1.7));
     }
 
+    for (let i = this.looseObjects.length - 1; i >= 0; i--) {
+      const lo = this.looseObjects[i];
+      lo.age += dt;
+      if (lo.age >= lo.ttl) {
+        lo.obj.removeFromParent();
+        this.looseObjects.splice(i, 1);
+      }
+    }
+
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const f = this.flights[i];
       f.age += dt;
@@ -1094,8 +1171,8 @@ export class FxSystem {
     }
     this.splatters.length = 0;
 
-    for (const obj of this.looseObjects) {
-      obj.removeFromParent();
+    for (const lo of this.looseObjects) {
+      lo.obj.removeFromParent();
     }
     this.looseObjects.length = 0;
   }
